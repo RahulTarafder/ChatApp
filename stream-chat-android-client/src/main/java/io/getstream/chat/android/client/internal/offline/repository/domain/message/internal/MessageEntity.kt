@@ -77,6 +77,14 @@ internal data class MessageInnerEntity(
     val remoteMentionedUserIds: List<String> = emptyList(),
     /** the users to be mentioned in this message */
     val mentionedUsersId: List<String> = emptyList(),
+    /** whether this message includes an `@here` mention */
+    val mentionedHere: Boolean = false,
+    /** whether this message includes an `@channel` mention */
+    val mentionedChannel: Boolean = false,
+    /** the IDs of user groups mentioned in this message */
+    val mentionedGroupIds: List<String> = emptyList(),
+    /** the roles mentioned in this message */
+    val mentionedRoles: List<String> = emptyList(),
     /** a mapping between reaction type and the count, ie like:10, heart:4 */
     val reactionCounts: Map<String, Int> = emptyMap(),
     /** a mapping between reaction type and the reaction score, ie like:10, heart:4 */

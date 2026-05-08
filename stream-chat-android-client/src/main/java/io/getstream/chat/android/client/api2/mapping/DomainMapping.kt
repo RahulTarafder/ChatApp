@@ -222,6 +222,10 @@ internal class DomainMapping(
                     messageId = id,
                 ),
                 mentionedUsers = mentioned_users.map { it.toDomain() },
+                mentionedHere = mentioned_here ?: false,
+                mentionedChannel = mentioned_channel ?: false,
+                mentionedGroupIds = mentioned_group_ids,
+                mentionedRoles = mentioned_roles,
                 ownReactions = own_reactions.toDomain(
                     messageId = id,
                 ),
@@ -669,6 +673,7 @@ internal class DomainMapping(
         messageRemindersEnabled = user_message_reminders ?: false,
         sharedLocationsEnabled = shared_locations ?: false,
         markMessagesPending = mark_messages_pending,
+        pushLevel = push_level,
     )
 
     /**

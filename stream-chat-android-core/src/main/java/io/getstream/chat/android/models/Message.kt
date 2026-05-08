@@ -72,6 +72,26 @@ public data class Message(
     val mentionedUsers: List<User> = listOf(),
 
     /**
+     * Whether the message includes an `@here` mention notifying online channel members.
+     */
+    val mentionedHere: Boolean = false,
+
+    /**
+     * Whether the message includes an `@channel` mention notifying all channel members.
+     */
+    val mentionedChannel: Boolean = false,
+
+    /**
+     * The IDs of user groups mentioned in the message.
+     */
+    val mentionedGroupIds: List<String> = emptyList(),
+
+    /**
+     * The roles mentioned in the message (e.g. `["admin", "moderator"]`).
+     */
+    val mentionedRoles: List<String> = emptyList(),
+
+    /**
      * The number of replies to this message
      */
     val replyCount: Int = 0,
@@ -362,6 +382,10 @@ public data class Message(
         if (attachments.isNotEmpty()) append(", attachments=").append(attachments)
         if (mentionedUsersIds.isNotEmpty()) append(", mentionedUsersIds=").append(mentionedUsersIds)
         if (mentionedUsers.isNotEmpty()) append(", mentionedUsers=").append(mentionedUsers)
+        if (mentionedHere) append(", mentionedHere=true")
+        if (mentionedChannel) append(", mentionedChannel=true")
+        if (mentionedGroupIds.isNotEmpty()) append(", mentionedGroupIds=").append(mentionedGroupIds)
+        if (mentionedRoles.isNotEmpty()) append(", mentionedRoles=").append(mentionedRoles)
         if (replyCount > 0) append(", replyCount=").append(replyCount)
         if (deletedReplyCount > 0) append(", deletedReplyCount=").append(deletedReplyCount)
         if (reactionCounts.isNotEmpty()) append(", reactionCounts=").append(reactionCounts)
@@ -413,6 +437,10 @@ public data class Message(
         private var attachments: List<Attachment> = listOf()
         private var mentionedUsersIds: List<String> = listOf()
         private var mentionedUsers: List<User> = listOf()
+        private var mentionedHere: Boolean = false
+        private var mentionedChannel: Boolean = false
+        private var mentionedGroupIds: List<String> = emptyList()
+        private var mentionedRoles: List<String> = emptyList()
         private var replyCount: Int = 0
         private var deletedReplyCount: Int = 0
         private var reactionCounts: Map<String, Int> = mapOf()
@@ -463,6 +491,10 @@ public data class Message(
             attachments = message.attachments
             mentionedUsersIds = message.mentionedUsersIds
             mentionedUsers = message.mentionedUsers
+            mentionedHere = message.mentionedHere
+            mentionedChannel = message.mentionedChannel
+            mentionedGroupIds = message.mentionedGroupIds
+            mentionedRoles = message.mentionedRoles
             replyCount = message.replyCount
             deletedReplyCount = message.deletedReplyCount
             reactionCounts = message.reactionCounts
@@ -516,6 +548,16 @@ public data class Message(
         }
         public fun withMentionedUsers(mentionedUsers: List<User>): Builder = apply {
             this.mentionedUsers = mentionedUsers
+        }
+        public fun withMentionedHere(mentionedHere: Boolean): Builder = apply { this.mentionedHere = mentionedHere }
+        public fun withMentionedChannel(mentionedChannel: Boolean): Builder = apply {
+            this.mentionedChannel = mentionedChannel
+        }
+        public fun withMentionedGroupIds(mentionedGroupIds: List<String>): Builder = apply {
+            this.mentionedGroupIds = mentionedGroupIds
+        }
+        public fun withMentionedRoles(mentionedRoles: List<String>): Builder = apply {
+            this.mentionedRoles = mentionedRoles
         }
         public fun withReplyCount(replyCount: Int): Builder = apply { this.replyCount = replyCount }
         public fun withDeletedReplyCount(deletedReplyCount: Int): Builder =
@@ -596,6 +638,10 @@ public data class Message(
                 attachments = attachments,
                 mentionedUsersIds = mentionedUsersIds,
                 mentionedUsers = mentionedUsers,
+                mentionedHere = mentionedHere,
+                mentionedChannel = mentionedChannel,
+                mentionedGroupIds = mentionedGroupIds,
+                mentionedRoles = mentionedRoles,
                 replyCount = replyCount,
                 deletedReplyCount = deletedReplyCount,
                 reactionCounts = reactionCounts,
