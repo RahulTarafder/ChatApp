@@ -46,7 +46,7 @@ internal class TextUtilsKtTest {
         val textFontStyle = FontStyle.Normal
         val linkStyle = TextStyle(color = Color.Blue)
         val mentionsColor = Color.Red
-        val mentionedUserNames = listOf("John")
+        val mentions = listOf(TextMention(token = "John", annotationTag = AnnotationTagMention))
 
         // When
         val result = buildAnnotatedMessageText(
@@ -55,7 +55,7 @@ internal class TextUtilsKtTest {
             textFontStyle = textFontStyle,
             linkStyle = linkStyle,
             mentionsColor = mentionsColor,
-            mentionedUserNames = mentionedUserNames,
+            mentions = mentions,
         )
 
         // Then

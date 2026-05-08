@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.core.util.PatternsCompat
+import io.getstream.chat.android.models.Message
 import java.util.regex.Pattern
 
 internal typealias AnnotationTag = String
@@ -69,6 +70,38 @@ internal const val AnnotationTagRoleMention: AnnotationTag = "ROLE_MENTION"
 internal const val AnnotationTagGroupMention: AnnotationTag = "GROUP_MENTION"
 
 /**
+ * A single mention to highlight in a message's text.
+ *
+ * @property token The literal that follows the `@` in the text.
+ * @property annotationTag The annotation tag attached to every match.
+ */
+internal data class TextMention(
+    val token: String,
+    val annotationTag: AnnotationTag,
+)
+
+/**
+ * Builds the list of [TextMention]s to highlight for this message.
+ */
+internal fun Message.collectTextMentions(): List<TextMention> = buildList {
+    mentionedUsers.forEach { user ->
+        add(TextMention(token = user.name.ifEmpty(user::id), annotationTag = AnnotationTagMention))
+    }
+    if (mentionedChannel) {
+        add(TextMention(token = "channel", annotationTag = AnnotationTagChannelMention))
+    }
+    if (mentionedHere) {
+        add(TextMention(token = "here", annotationTag = AnnotationTagHereMention))
+    }
+    mentionedRoles.forEach { role ->
+        add(TextMention(token = role, annotationTag = AnnotationTagRoleMention))
+    }
+    mentionedGroupIds.forEach { groupId ->
+        add(TextMention(token = groupId, annotationTag = AnnotationTagGroupMention))
+    }
+}
+
+/**
  * Builds an [AnnotatedString] from a given text, applying styles and annotations for links and mentions.
  * Used in message bubbles.
  *
@@ -77,18 +110,7 @@ internal const val AnnotationTagGroupMention: AnnotationTag = "GROUP_MENTION"
  * @param textFontStyle The font style to be applied to the regular text.
  * @param linkStyle The text style to be applied to links within the text.
  * @param mentionsColor The color to be applied to mentions within the text.
- * @param mentionedUserNames A list of usernames that are mentioned in the text.
- * @param mentionedChannel Whether the message includes an `@channel` mention. When true, every
- * word-bounded `@channel` token in the text is styled like a user mention.
- * @param mentionedHere Whether the message includes an `@here` mention. When true, every
- * word-bounded `@here` token in the text is styled like a user mention.
- * @param mentionedRoles The roles mentioned in the message (e.g. `["admin", "moderator"]`). Each
- * role string is matched as `@<role>` in the text and styled like a user mention.
- * @param mentionedGroupIds The IDs of user groups mentioned in the message. Each ID is matched
- * as `@<id>` in the text. This is a best-effort fallback: the message text generally contains the
- * group's display name, not its ID, so the highlight only kicks in when the group's ID equals its
- * display name. Once a group display-name cache exists (planned alongside the search endpoint),
- * the formatter should resolve each ID to its name and pass that here instead.
+ * @param mentions The list of mentions to highlight in the text.
  * @param builder An optional lambda to apply additional styles or annotations.
  */
 @SuppressLint("RestrictedApi")
@@ -98,11 +120,7 @@ internal fun buildAnnotatedMessageText(
     textFontStyle: FontStyle?,
     linkStyle: TextStyle,
     mentionsColor: Color,
-    mentionedUserNames: List<String> = emptyList(),
-    mentionedChannel: Boolean = false,
-    mentionedHere: Boolean = false,
-    mentionedRoles: List<String> = emptyList(),
-    mentionedGroupIds: List<String> = emptyList(),
+    mentions: List<TextMention> = emptyList(),
     builder: (AnnotatedString.Builder).() -> Unit = {},
 ): AnnotatedString {
     return buildAnnotatedString {
@@ -134,44 +152,12 @@ internal fun buildAnnotatedMessageText(
             schemes = EMAIL_SCHEMES,
             textStyle = linkStyle,
         )
-        mentionedUserNames.forEach { userName ->
+        mentions.forEach { mention ->
             tagMention(
                 text = text,
                 mentionsColor = mentionsColor,
-                token = userName,
-                annotationTag = AnnotationTagMention,
-            )
-        }
-        if (mentionedChannel) {
-            tagMention(
-                text = text,
-                mentionsColor = mentionsColor,
-                token = "channel",
-                annotationTag = AnnotationTagChannelMention,
-            )
-        }
-        if (mentionedHere) {
-            tagMention(
-                text = text,
-                mentionsColor = mentionsColor,
-                token = "here",
-                annotationTag = AnnotationTagHereMention,
-            )
-        }
-        mentionedRoles.forEach { role ->
-            tagMention(
-                text = text,
-                mentionsColor = mentionsColor,
-                token = role,
-                annotationTag = AnnotationTagRoleMention,
-            )
-        }
-        mentionedGroupIds.forEach { groupId ->
-            tagMention(
-                text = text,
-                mentionsColor = mentionsColor,
-                token = groupId,
-                annotationTag = AnnotationTagGroupMention,
+                token = mention.token,
+                annotationTag = mention.annotationTag,
             )
         }
 
@@ -288,13 +274,8 @@ private fun AnnotatedString.Builder.linkify(
 }
 
 /**
- * Tags every word-bounded `@<token>` occurrence in [text] with the given annotation tag and styles
- * it with [mentionsColor]. Shared by user, `@channel`, `@here`, role, and group mentions; the
- * caller picks the [annotationTag] appropriate for the mention type.
- *
- * The match is anchored on the literal `@` followed by the (regex-escaped) token, ending at a word
- * boundary so short tokens (e.g. role `"admin"`) don't false-positive inside longer words
- * (e.g. `@administrator`). All occurrences are tagged.
+ * Tags every word-bounded `@<token>` occurrence in [text] with [annotationTag] and styles it
+ * with [mentionsColor].
  */
 private fun AnnotatedString.Builder.tagMention(
     text: String,

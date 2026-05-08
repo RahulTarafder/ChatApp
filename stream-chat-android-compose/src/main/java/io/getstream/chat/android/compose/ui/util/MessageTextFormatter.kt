@@ -149,7 +149,6 @@ private class DefaultMessageTextFormatter(
 
             else -> message.text
         }
-        val mentionedUserNames = message.mentionedUsers.map { it.name.ifEmpty { it.id } }
         val isMine = message.isMine(currentUser)
         val textColor = textStyle(isMine, message).color
         val linkStyle = linkStyle(isMine)
@@ -160,11 +159,7 @@ private class DefaultMessageTextFormatter(
             textFontStyle = typography.bodyDefault.fontStyle,
             linkStyle = linkStyle,
             mentionsColor = mentionColor,
-            mentionedUserNames = mentionedUserNames,
-            mentionedChannel = message.mentionedChannel,
-            mentionedHere = message.mentionedHere,
-            mentionedRoles = message.mentionedRoles,
-            mentionedGroupIds = message.mentionedGroupIds,
+            mentions = message.collectTextMentions(),
             builder = {
                 builder?.invoke(this, message, currentUser)
             },
