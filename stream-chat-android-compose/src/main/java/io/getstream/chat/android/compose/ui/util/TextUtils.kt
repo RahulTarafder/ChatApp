@@ -47,6 +47,28 @@ internal const val AnnotationTagEmail: AnnotationTag = "EMAIL"
 internal const val AnnotationTagMention: AnnotationTag = "MENTION"
 
 /**
+ * The tag used to annotate `@channel` mentions in the message text.
+ */
+internal const val AnnotationTagChannelMention: AnnotationTag = "CHANNEL_MENTION"
+
+/**
+ * The tag used to annotate `@here` mentions in the message text.
+ */
+internal const val AnnotationTagHereMention: AnnotationTag = "HERE_MENTION"
+
+/**
+ * The tag used to annotate role mentions (e.g. `@admin`, `@moderator`) in the message text.
+ * The annotation value is the role name.
+ */
+internal const val AnnotationTagRoleMention: AnnotationTag = "ROLE_MENTION"
+
+/**
+ * The tag used to annotate user-group mentions (e.g. `@backendsupport`) in the message text.
+ * The annotation value is the group ID.
+ */
+internal const val AnnotationTagGroupMention: AnnotationTag = "GROUP_MENTION"
+
+/**
  * Builds an [AnnotatedString] from a given text, applying styles and annotations for links and mentions.
  * Used in message bubbles.
  *
@@ -56,6 +78,17 @@ internal const val AnnotationTagMention: AnnotationTag = "MENTION"
  * @param linkStyle The text style to be applied to links within the text.
  * @param mentionsColor The color to be applied to mentions within the text.
  * @param mentionedUserNames A list of usernames that are mentioned in the text.
+ * @param mentionedChannel Whether the message includes an `@channel` mention. When true, every
+ * word-bounded `@channel` token in the text is styled like a user mention.
+ * @param mentionedHere Whether the message includes an `@here` mention. When true, every
+ * word-bounded `@here` token in the text is styled like a user mention.
+ * @param mentionedRoles The roles mentioned in the message (e.g. `["admin", "moderator"]`). Each
+ * role string is matched as `@<role>` in the text and styled like a user mention.
+ * @param mentionedGroupIds The IDs of user groups mentioned in the message. Each ID is matched
+ * as `@<id>` in the text. This is a best-effort fallback: the message text generally contains the
+ * group's display name, not its ID, so the highlight only kicks in when the group's ID equals its
+ * display name. Once a group display-name cache exists (planned alongside the search endpoint),
+ * the formatter should resolve each ID to its name and pass that here instead.
  * @param builder An optional lambda to apply additional styles or annotations.
  */
 @SuppressLint("RestrictedApi")
@@ -66,6 +99,10 @@ internal fun buildAnnotatedMessageText(
     linkStyle: TextStyle,
     mentionsColor: Color,
     mentionedUserNames: List<String> = emptyList(),
+    mentionedChannel: Boolean = false,
+    mentionedHere: Boolean = false,
+    mentionedRoles: List<String> = emptyList(),
+    mentionedGroupIds: List<String> = emptyList(),
     builder: (AnnotatedString.Builder).() -> Unit = {},
 ): AnnotatedString {
     return buildAnnotatedString {
@@ -97,11 +134,46 @@ internal fun buildAnnotatedMessageText(
             schemes = EMAIL_SCHEMES,
             textStyle = linkStyle,
         )
-        tagUser(
-            text = text,
-            mentionsColor = mentionsColor,
-            mentionedUserNames = mentionedUserNames,
-        )
+        mentionedUserNames.forEach { userName ->
+            tagMention(
+                text = text,
+                mentionsColor = mentionsColor,
+                token = userName,
+                annotationTag = AnnotationTagMention,
+            )
+        }
+        if (mentionedChannel) {
+            tagMention(
+                text = text,
+                mentionsColor = mentionsColor,
+                token = "channel",
+                annotationTag = AnnotationTagChannelMention,
+            )
+        }
+        if (mentionedHere) {
+            tagMention(
+                text = text,
+                mentionsColor = mentionsColor,
+                token = "here",
+                annotationTag = AnnotationTagHereMention,
+            )
+        }
+        mentionedRoles.forEach { role ->
+            tagMention(
+                text = text,
+                mentionsColor = mentionsColor,
+                token = role,
+                annotationTag = AnnotationTagRoleMention,
+            )
+        }
+        mentionedGroupIds.forEach { groupId ->
+            tagMention(
+                text = text,
+                mentionsColor = mentionsColor,
+                token = groupId,
+                annotationTag = AnnotationTagGroupMention,
+            )
+        }
 
         // Finally, we apply any additional styling that was passed in.
         builder(this)
@@ -215,33 +287,34 @@ private fun AnnotatedString.Builder.linkify(
     }
 }
 
-private fun AnnotatedString.Builder.tagUser(
+/**
+ * Tags every word-bounded `@<token>` occurrence in [text] with the given annotation tag and styles
+ * it with [mentionsColor]. Shared by user, `@channel`, `@here`, role, and group mentions; the
+ * caller picks the [annotationTag] appropriate for the mention type.
+ *
+ * The match is anchored on the literal `@` followed by the (regex-escaped) token, ending at a word
+ * boundary so short tokens (e.g. role `"admin"`) don't false-positive inside longer words
+ * (e.g. `@administrator`). All occurrences are tagged.
+ */
+private fun AnnotatedString.Builder.tagMention(
     text: String,
     mentionsColor: Color,
-    mentionedUserNames: List<String>,
+    token: String,
+    annotationTag: AnnotationTag,
 ) {
-    mentionedUserNames.forEach { userName ->
-        val start = text.indexOf(userName)
-        val end = start + userName.length
-
-        if (start < 0) return@forEach
-
-        // Backtrack one position to include the leading `@`. Clamp to 0 when the mention is at the
-        // start of the text and no `@` precedes it — otherwise the resulting -1 span start crashes
-        // TalkBack's spannable conversion with `setSpan (-1 ...) starts before 0`.
-        val styledStart = (start - 1).coerceAtLeast(0)
-
+    if (token.isEmpty()) return
+    val pattern = Regex("@${Regex.escape(token)}\\b", RegexOption.IGNORE_CASE)
+    pattern.findAll(text).forEach { match ->
         addStyle(
             style = SpanStyle(color = mentionsColor),
-            start = styledStart,
-            end = end,
+            start = match.range.first,
+            end = match.range.last + 1,
         )
-
         addStringAnnotation(
-            tag = AnnotationTagMention,
-            annotation = userName,
-            start = styledStart,
-            end = end,
+            tag = annotationTag,
+            annotation = token,
+            start = match.range.first,
+            end = match.range.last + 1,
         )
     }
 }

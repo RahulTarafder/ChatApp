@@ -161,6 +161,10 @@ private class DefaultMessageTextFormatter(
             linkStyle = linkStyle,
             mentionsColor = mentionColor,
             mentionedUserNames = mentionedUserNames,
+            mentionedChannel = message.mentionedChannel,
+            mentionedHere = message.mentionedHere,
+            mentionedRoles = message.mentionedRoles,
+            mentionedGroupIds = message.mentionedGroupIds,
             builder = {
                 builder?.invoke(this, message, currentUser)
             },
