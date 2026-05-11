@@ -290,10 +290,23 @@ public class MessageComposerController(
     /** UI state of the current composer input. */
     public val messageInput: StateFlow<MessageInput> = _messageInput.asStateFlow()
 
+    // TODO [G.] this is likely not how we should know about roles. we probably want something like UserLookupHandler
     /**
-     * Represents the list of users in the channel.
+     * Represents the list of user roles in the channel.
      */
-    private var users: List<User> = emptyList()
+    private val roles: StateFlow<List<String>> =
+        channelState
+            .filterNotNull()
+            .flatMapLatest { it.members }
+            .map { members ->
+                buildSet {
+                    members.forEach { member ->
+                        member.user.role.takeIf(String::isNotEmpty)?.let(::add)
+                        member.channelRole?.takeIf(String::isNotEmpty)?.let(::add)
+                    }
+                }.toList()
+            }
+            .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     /**
      * Represents the list of available commands in the channel.
@@ -385,12 +398,6 @@ public class MessageComposerController(
                     hasCommands = commands.isNotEmpty(),
                     pollsEnabled = it.pollsEnabled,
                 )
-            }.launchIn(scope)
-
-        channelState
-            .filterNotNull()
-            .flatMapLatest { it.members }.onEach { members ->
-                users = members.map { it.user }
             }.launchIn(scope)
 
         channelState
@@ -612,6 +619,7 @@ public class MessageComposerController(
         old is MessageMode.Normal && new is MessageMode.Normal -> true
         old is MessageMode.MessageThread && new is MessageMode.MessageThread ->
             old.parentMessage.id == new.parentMessage.id
+
         else -> false
     }
 
@@ -708,9 +716,11 @@ public class MessageComposerController(
             _selectedAttachments.value.containsKey(key) -> {
                 _selectedAttachments.update { LinkedHashMap(it).also { map -> map.remove(key) } }
             }
+
             _editModeAttachments.value.any(attachment::equals) -> {
                 _editModeAttachments.update { it.filterNot(attachment::equals) }
             }
+
             _recordingAttachment.value == attachment -> {
                 _recordingAttachment.value = null
             }
@@ -908,7 +918,10 @@ public class MessageComposerController(
             activeMessage.copy(
                 text = trimmedMessage,
                 attachments = attachments.toMutableList(),
-                mentionedUsersIds = mentions,
+                mentionedUsersIds = mentions.userIds,
+                mentionedChannel = mentions.channel,
+                mentionedHere = mentions.here,
+                mentionedRoles = mentions.roles,
             )
         } else {
             Message(
@@ -918,31 +931,52 @@ public class MessageComposerController(
                 replyMessageId = replyMessage?.id,
                 replyTo = replyMessage,
                 attachments = attachments.toMutableList(),
-                mentionedUsersIds = mentions,
+                mentionedUsersIds = mentions.userIds,
+                mentionedChannel = mentions.channel,
+                mentionedHere = mentions.here,
+                mentionedRoles = mentions.roles,
             )
         }
     }
 
     /**
-     * Filters the current input and the mentions the user selected from the suggestion list. Removes any mentions which
-     * are selected but no longer present in the input.
-     *
-     * @param selectedMentions The set of selected users from the suggestion list.
-     * @param message The current message input.
-     *
-     * @return [MutableList] of user IDs of mentioned users.
+     * Drops any selected mention whose `@<token>` is no longer present in [message] and returns
+     * the metadata to attach to the outgoing message.
      */
-    private fun filterMentions(selectedMentions: Set<Mention>, message: String): MutableList<String> {
-        // Ignore custom, non-user mentions (for now)
-        val userMentions = selectedMentions.filterIsInstance<Mention.User>()
-        val text = message.lowercase()
-        val remainingMentions = userMentions.filter {
-            text.contains("@${it.user.name.lowercase()}")
-        }.map { it.user.id }
+    private fun filterMentions(selectedMentions: Set<Mention>, message: String): FilteredMentions {
+        val userIds = mutableListOf<String>()
+        val roles = mutableSetOf<String>()
+        var channel = false
+        var here = false
+        for (mention in selectedMentions) {
+            when (mention) {
+                is Mention.User ->
+                    if (message.contains("@${mention.user.name}", ignoreCase = true)) userIds += mention.user.id
+
+                Mention.Channel -> if (message.contains("@channel", ignoreCase = true)) channel = true
+                Mention.Here -> if (message.contains("@here", ignoreCase = true)) here = true
+                is Mention.Role ->
+                    if (message.contains("@${mention.role}", ignoreCase = true)) roles += mention.role
+
+                else -> Unit // ignore custom mentions
+            }
+        }
         this.selectedMentions.clear()
         _state.update { it.copy(selectedMentions = emptySet()) }
-        return remainingMentions.toMutableList()
+        return FilteredMentions(
+            userIds = userIds,
+            channel = channel,
+            here = here,
+            roles = roles.toList(),
+        )
     }
+
+    private data class FilteredMentions(
+        val userIds: List<String>,
+        val channel: Boolean,
+        val here: Boolean,
+        val roles: List<String>,
+    )
 
     /**
      * Updates the UI state when leaving the thread, to switch back to the [MessageMode.Normal], by
@@ -1231,29 +1265,58 @@ public class MessageComposerController(
     }
 
     /**
-     * Shows the mention suggestion list popup if necessary.
+     * Shows the mention suggestion list popup if necessary. Populates both
+     * [MessageComposerState.mentionSuggestions] (users only, legacy) and
+     * [MessageComposerState.suggestedMentions] (all mention types).
      */
     private fun handleMentionSuggestions() {
         val currentInput = _messageInput.value
         if (currentInput.source == MessageInput.Source.MentionSelected) {
             logger.v { "[handleMentionSuggestions] rejected (messageInput came from mention selection)" }
-            _state.update { it.copy(mentionSuggestions = emptyList()) }
+            _state.update { it.copy(mentionSuggestions = emptyList(), suggestedMentions = emptyList()) }
             return
         }
         val inputText = currentInput.text
         scope.launch(DispatcherProvider.IO) {
             val suggestion = mentionSuggester.typingSuggestion(inputText)
             logger.v { "[handleMentionSuggestions] suggestion: $suggestion" }
-            val result = if (suggestion != null) {
-                userLookupHandler.handleUserLookup(suggestion.text)
-            } else {
-                emptyList()
-            }
+
+            val userSuggestions = suggestion?.let { userLookupHandler.handleUserLookup(it.text) }.orEmpty()
+            val allSuggestions = suggestion?.let { buildMentionSuggestions(it.text, userSuggestions) }.orEmpty()
             withContext(DispatcherProvider.Main) {
-                _state.update { it.copy(mentionSuggestions = result) }
+                _state.update {
+                    it.copy(
+                        mentionSuggestions = userSuggestions,
+                        suggestedMentions = allSuggestions,
+                    )
+                }
             }
         }
     }
+
+    /**
+     * Builds the combined mention suggestion list for [query] in popup order: `@channel`, `@here`,
+     * users (already fetched as [userResults]), then role mentions derived from the channel's
+     * currently loaded members.
+     */
+    private fun buildMentionSuggestions(query: String, userResults: List<User>): List<Mention> = buildList {
+        if (Mention.Channel.display.matchesMentionQuery(query)) add(Mention.Channel)
+        if (Mention.Here.display.matchesMentionQuery(query)) add(Mention.Here)
+        userResults.forEach { add(Mention.User(it)) }
+
+        roles.value.forEach {
+            if (it.matchesMentionQuery(query)) {
+                add(Mention.Role(it))
+            }
+        }
+    }
+
+    /**
+     * Returns whether this token (e.g. `"channel"`, `"here"`, a role name) should be surfaced for
+     * the given [query]. An empty [query] matches everything; otherwise a prefix match is required.
+     */
+    private fun String.matchesMentionQuery(query: String): Boolean =
+        query.isEmpty() || startsWith(query, ignoreCase = true)
 
     /**
      * Shows the command suggestion list popup if necessary.

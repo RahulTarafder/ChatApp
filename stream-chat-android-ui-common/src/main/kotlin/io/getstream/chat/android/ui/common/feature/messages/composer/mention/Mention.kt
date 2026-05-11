@@ -32,13 +32,28 @@ public data class MentionType(public val value: String) {
          * Predefined mention type for user mentions (ex. "@John Doe").
          */
         public val user: MentionType = MentionType("user")
+
+        /**
+         * Predefined mention type for `@channel` mentions, notifying every channel member.
+         */
+        public val channel: MentionType = MentionType("channel")
+
+        /**
+         * Predefined mention type for `@here` mentions, notifying online channel members.
+         */
+        public val here: MentionType = MentionType("here")
+
+        /**
+         * Predefined mention type for role mentions (e.g. `@admin`, `@moderator`).
+         */
+        public val role: MentionType = MentionType("role")
     }
 }
 
 /**
  * Represents a mention token inside the message composer.
  *
- * By default, only user mentions are supported.
+ * Built-in types are [User], [Channel], [Here], and [Role].
  * You can extend this interface to define custom mentions if needed.
  */
 public interface Mention {
@@ -56,12 +71,38 @@ public interface Mention {
     public val display: String
 
     /**
-     * Represents a user mention inside the message composer.
+     * A user mention.
      *
      * @param user The user being mentioned.
      */
     public data class User(public val user: io.getstream.chat.android.models.User) : Mention {
         override val type: MentionType = MentionType.user
         override val display: String = user.name
+    }
+
+    /**
+     * An `@channel` mention: notifies every channel member.
+     */
+    public object Channel : Mention {
+        override val type: MentionType = MentionType.channel
+        override val display: String = "channel"
+    }
+
+    /**
+     * An `@here` mention: notifies online channel members.
+     */
+    public object Here : Mention {
+        override val type: MentionType = MentionType.here
+        override val display: String = "here"
+    }
+
+    /**
+     * A role mention (e.g. `@admin`).
+     *
+     * @param role The role identifier.
+     */
+    public data class Role(public val role: String) : Mention {
+        override val type: MentionType = MentionType.role
+        override val display: String = role
     }
 }

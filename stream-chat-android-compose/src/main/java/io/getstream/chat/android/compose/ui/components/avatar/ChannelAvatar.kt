@@ -52,6 +52,7 @@ import io.getstream.chat.android.models.Channel
 import io.getstream.chat.android.models.User
 import io.getstream.chat.android.previewdata.PreviewChannelData
 import io.getstream.chat.android.ui.common.utils.extensions.isOneToOne
+import io.getstream.chat.android.ui.common.R as UiCommonR
 
 /**
  * The default avatar for a channel.
@@ -295,7 +296,7 @@ internal fun ChannelAvatarPlaceholder(channel: Channel, size: Dp, modifier: Modi
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            painter = painterResource(R.drawable.stream_design_ic_users),
+            painter = painterResource(UiCommonR.drawable.stream_design_ic_users),
             contentDescription = null,
             tint = foreground,
             modifier = Modifier

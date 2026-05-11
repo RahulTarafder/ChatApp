@@ -73,6 +73,7 @@ import io.getstream.chat.android.models.Vote
 import io.getstream.chat.android.ui.common.feature.channel.info.ChannelInfoMemberViewEvent
 import io.getstream.chat.android.ui.common.feature.channel.info.ChannelInfoViewAction
 import io.getstream.chat.android.ui.common.feature.channel.info.ChannelInfoViewEvent
+import io.getstream.chat.android.ui.common.feature.messages.composer.mention.Mention
 import io.getstream.chat.android.ui.common.model.MessageResult
 import io.getstream.chat.android.ui.common.state.channel.attachments.ChannelAttachmentsViewState
 import io.getstream.chat.android.ui.common.state.channel.info.ChannelInfoViewState
@@ -924,13 +925,14 @@ public class SwipeToReplyContentParams
  * @param onValueChange Action invoked when the input value changes.
  * @param onAttachmentRemoved Action invoked when an attachment is removed.
  * @param onCancelAction Action invoked when the cancel button is clicked.
- * @param onUserSelected Action invoked when a user is selected.
+ * @param onUserSelected Action invoked when a user mention is selected.
  * @param onCommandSelected Action invoked when a command is selected.
  * @param onAlsoSendToChannelSelected Action invoked when also-send-to-channel is changed.
  * @param onActiveCommandDismiss Action invoked when the active command is dismissed.
  * @param recordingActions The actions to control the audio recording.
  * @param onLinkPreviewClick Action invoked when a link preview is clicked.
  * @param onCancelLinkPreviewClick Action invoked when the cancel link preview button is clicked.
+ * @param onMentionSelected Action invoked when a non-user [Mention] is selected.
  */
 public data class MessageComposerParams(
     val messageComposerState: MessageComposerState,
@@ -942,6 +944,11 @@ public data class MessageComposerParams(
     val onValueChange: (String) -> Unit = {},
     val onAttachmentRemoved: (Attachment) -> Unit = {},
     val onCancelAction: () -> Unit = {},
+    @Deprecated(
+        message = "Use onMentionSelected, which receives every mention type.",
+        replaceWith = ReplaceWith("onMentionSelected"),
+        level = DeprecationLevel.WARNING,
+    )
     val onUserSelected: (User) -> Unit = {},
     val onCommandSelected: (Command) -> Unit = {},
     val onAlsoSendToChannelSelected: (Boolean) -> Unit = {},
@@ -949,6 +956,7 @@ public data class MessageComposerParams(
     val recordingActions: AudioRecordingActions = AudioRecordingActions.None,
     val onLinkPreviewClick: ((LinkPreview) -> Unit)? = null,
     val onCancelLinkPreviewClick: (() -> Unit)? = null,
+    val onMentionSelected: (Mention) -> Unit = {},
 )
 
 /**
@@ -977,6 +985,50 @@ public data class MessageComposerUserSuggestionItemParams(
     val user: User,
     val currentUser: User?,
     val onUserSelected: (User) -> Unit,
+)
+
+/**
+ * Parameters for [ChatComponentFactory.MessageComposerSuggestionItem].
+ *
+ * @param mention The non-user [Mention] for which the suggestion is rendered.
+ * @param onMentionSelected Action invoked when the mention is selected.
+ */
+public data class MessageComposerSuggestionItemParams(
+    val mention: Mention,
+    val onMentionSelected: (Mention) -> Unit,
+)
+
+/**
+ * Parameters for [ChatComponentFactory.MessageComposerSuggestionItemLeadingContent].
+ *
+ * @param mention The mention for which the leading content is rendered.
+ * @param modifier Modifier for styling.
+ */
+public data class MessageComposerSuggestionItemLeadingContentParams(
+    val mention: Mention,
+    val modifier: Modifier = Modifier,
+)
+
+/**
+ * Parameters for [ChatComponentFactory.MessageComposerSuggestionItemCenterContent].
+ *
+ * @param mention The mention for which the center content is rendered.
+ * @param modifier Modifier for styling.
+ */
+public data class MessageComposerSuggestionItemCenterContentParams(
+    val mention: Mention,
+    val modifier: Modifier = Modifier,
+)
+
+/**
+ * Parameters for [ChatComponentFactory.MessageComposerSuggestionItemTrailingContent].
+ *
+ * @param mention The mention for which the trailing content is rendered.
+ * @param modifier Modifier for styling.
+ */
+public data class MessageComposerSuggestionItemTrailingContentParams(
+    val mention: Mention,
+    val modifier: Modifier = Modifier,
 )
 
 /**

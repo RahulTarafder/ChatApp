@@ -49,8 +49,8 @@ import io.getstream.chat.android.compose.R
 import io.getstream.chat.android.compose.ui.components.composer.MessageInput
 import io.getstream.chat.android.compose.ui.messages.composer.actions.AudioRecordingActions
 import io.getstream.chat.android.compose.ui.messages.composer.internal.suggestions.CommandSuggestionList
+import io.getstream.chat.android.compose.ui.messages.composer.internal.suggestions.MentionSuggestionList
 import io.getstream.chat.android.compose.ui.messages.composer.internal.suggestions.SuggestionsMenu
-import io.getstream.chat.android.compose.ui.messages.composer.internal.suggestions.UserSuggestionList
 import io.getstream.chat.android.compose.ui.theme.ChatTheme
 import io.getstream.chat.android.compose.ui.theme.ComposerConfig
 import io.getstream.chat.android.compose.ui.theme.LocalChatUiConfig
@@ -73,6 +73,7 @@ import io.getstream.chat.android.models.Message
 import io.getstream.chat.android.models.User
 import io.getstream.chat.android.previewdata.PreviewCommandData
 import io.getstream.chat.android.previewdata.PreviewUserData
+import io.getstream.chat.android.ui.common.feature.messages.composer.mention.Mention
 import io.getstream.chat.android.ui.common.state.messages.Edit
 import io.getstream.chat.android.ui.common.state.messages.Reply
 import io.getstream.chat.android.ui.common.state.messages.composer.MessageComposerState
@@ -126,6 +127,7 @@ public fun MessageComposer(
         viewModel = viewModel,
         sendOnComplete = ChatTheme.config.composer.audioRecordingSendOnComplete,
     ),
+    onMentionSelected: (Mention) -> Unit = viewModel::selectMention,
     input: @Composable RowScope.(MessageComposerState) -> Unit = { state ->
         val inputFocusRequester = remember { FocusRequester() }
         LaunchedEffect(Unit) {
@@ -183,6 +185,7 @@ public fun MessageComposer(
                     onSendMessage(messageWithData)
                 },
                 onUserSelected = onUserSelected,
+                onMentionSelected = onMentionSelected,
                 onCommandSelected = onCommandSelected,
                 onAlsoSendToChannelSelected = onAlsoSendToChannelChange,
                 onActiveCommandDismiss = onActiveCommandDismiss,
@@ -249,6 +252,7 @@ public fun MessageComposer(
     onAlsoSendToChannelChange: (Boolean) -> Unit = {},
     onActiveCommandDismiss: () -> Unit = {},
     recordingActions: AudioRecordingActions = AudioRecordingActions.None,
+    onMentionSelected: (Mention) -> Unit = {},
     input: @Composable RowScope.(MessageComposerState) -> Unit = { state ->
         ChatTheme.componentFactory.MessageComposerInput(
             params = MessageComposerInputParams(
@@ -268,7 +272,14 @@ public fun MessageComposer(
     },
 ) {
     val validationErrors = messageComposerState.validationErrors
-    val userSuggestions = messageComposerState.mentionSuggestions
+    // Prefer the list with all mentions but fall back to the legacy user-only field for
+    // callers that construct MessageComposerState directly without going through the controller.
+    val mentionSuggestions = messageComposerState.suggestedMentions.ifEmpty {
+        @Suppress("DEPRECATION")
+        remember(messageComposerState.mentionSuggestions) {
+            messageComposerState.mentionSuggestions.map(Mention::User)
+        }
+    }
     val commandSuggestions = messageComposerState.commandSuggestions
     val snackbarHostState = LocalMessageComposerSnackbarHostState.current ?: remember { SnackbarHostState() }
 
@@ -278,12 +289,13 @@ public fun MessageComposer(
     )
 
     MessageComposerSurface(modifier = modifier) {
-        if (userSuggestions.isNotEmpty()) {
-            SuggestionsMenu(contentMaxHeight = UserSuggestionsMaxHeight) {
-                UserSuggestionList(
-                    users = userSuggestions,
+        if (mentionSuggestions.isNotEmpty()) {
+            SuggestionsMenu(contentMaxHeight = MentionSuggestionsMaxHeight) {
+                MentionSuggestionList(
+                    mentions = mentionSuggestions,
                     currentUser = messageComposerState.currentUser,
                     onUserSelected = onUserSelected,
+                    onMentionSelected = onMentionSelected,
                 )
             }
         }
@@ -340,7 +352,7 @@ public fun MessageComposer(
     }
 }
 
-private val UserSuggestionsMaxHeight = 176.dp
+private val MentionSuggestionsMaxHeight = 176.dp
 private val CommandSuggestionsMaxHeight = 208.dp
 
 @StringRes
@@ -350,11 +362,13 @@ private fun MessageComposerViewEvent.messageResOrNull(): Int? = when (this) {
         is Reply -> R.string.stream_compose_message_composer_command_unavailable_in_reply
         else -> null
     }
+
     is MessageComposerViewEvent.CancelCommandRequired -> when (action) {
         is Edit -> R.string.stream_compose_message_composer_cancel_command_to_edit
         is Reply -> R.string.stream_compose_message_composer_cancel_command_to_reply
         else -> null
     }
+
     else -> null
 }
 
@@ -362,6 +376,7 @@ private fun MessageComposerViewEvent.snackbarVariant(): StreamSnackbarVariant = 
     is MessageComposerViewEvent.CommandUnavailable,
     is MessageComposerViewEvent.CancelCommandRequired,
     -> StreamSnackbarVariant.Error
+
     else -> StreamSnackbarVariant.Default
 }
 
@@ -498,6 +513,14 @@ internal fun MessageComposerFixedStyleWithUserSuggestions() {
                 PreviewUserData.user1,
                 PreviewUserData.user5,
             ),
+            suggestedMentions = listOf(
+                Mention.Here,
+                Mention.Channel,
+                Mention.User(PreviewUserData.userWithOnlineStatus),
+                Mention.User(PreviewUserData.user1),
+                Mention.User(PreviewUserData.user5),
+                Mention.Role("admin"),
+            ),
         ),
         onSendMessage = { _, _ -> },
     )
@@ -585,6 +608,14 @@ internal fun MessageComposerFloatingStyleWithUserSuggestions() {
                     PreviewUserData.userWithOnlineStatus,
                     PreviewUserData.user1,
                     PreviewUserData.user5,
+                ),
+                suggestedMentions = listOf(
+                    Mention.Channel,
+                    Mention.Here,
+                    Mention.User(PreviewUserData.userWithOnlineStatus),
+                    Mention.User(PreviewUserData.user1),
+                    Mention.User(PreviewUserData.user5),
+                    Mention.Role("admin"),
                 ),
             ),
             onSendMessage = { _, _ -> },
