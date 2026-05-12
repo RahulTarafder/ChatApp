@@ -39,6 +39,7 @@ import io.getstream.chat.android.client.api2.endpoint.PushPreferencesApi
 import io.getstream.chat.android.client.api2.endpoint.RemindersApi
 import io.getstream.chat.android.client.api2.endpoint.ThreadsApi
 import io.getstream.chat.android.client.api2.endpoint.UserApi
+import io.getstream.chat.android.client.api2.endpoint.UserGroupApi
 import io.getstream.chat.android.client.api2.mapping.DomainMapping
 import io.getstream.chat.android.client.api2.mapping.DtoMapping
 import io.getstream.chat.android.client.api2.mapping.EventMapping
@@ -146,6 +147,7 @@ import io.getstream.chat.android.models.UnreadCounts
 import io.getstream.chat.android.models.UploadedFile
 import io.getstream.chat.android.models.User
 import io.getstream.chat.android.models.UserBlock
+import io.getstream.chat.android.models.UserGroup
 import io.getstream.chat.android.models.Vote
 import io.getstream.chat.android.models.VotingVisibility
 import io.getstream.chat.android.models.querysort.QuerySorter
@@ -188,6 +190,7 @@ constructor(
     private val pollsApi: PollsApi,
     private val remindersApi: RemindersApi,
     private val pushPreferencesApi: PushPreferencesApi,
+    private val userGroupApi: UserGroupApi,
     private val coroutineScope: CoroutineScope,
     private val userScope: UserScope,
 ) : ChatApi {
@@ -514,6 +517,18 @@ constructor(
         return pushPreferencesApi
             .upsertPushPreferences(request)
             .parseChannelPushPreferencesResponse(cid)
+    }
+
+    override fun searchUserGroups(
+        query: String,
+        limit: Int?,
+        teamId: String?,
+    ): Call<List<UserGroup>> {
+        return userGroupApi
+            .searchUserGroups(query = query, limit = limit, teamId = teamId)
+            .map { response ->
+                with(domainMapping) { response.user_groups.map { it.toDomain() } }
+            }
     }
 
     override fun muteCurrentUser(): Call<Mute> {

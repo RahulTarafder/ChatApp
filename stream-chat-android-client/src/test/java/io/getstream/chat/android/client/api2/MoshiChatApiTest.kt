@@ -32,6 +32,7 @@ import io.getstream.chat.android.client.api2.endpoint.PushPreferencesApi
 import io.getstream.chat.android.client.api2.endpoint.RemindersApi
 import io.getstream.chat.android.client.api2.endpoint.ThreadsApi
 import io.getstream.chat.android.client.api2.endpoint.UserApi
+import io.getstream.chat.android.client.api2.endpoint.UserGroupApi
 import io.getstream.chat.android.client.api2.mapping.DomainMapping
 import io.getstream.chat.android.client.api2.mapping.DtoMapping
 import io.getstream.chat.android.client.api2.mapping.EventMapping
@@ -2771,6 +2772,7 @@ internal class MoshiChatApiTest {
         private var pollsApi: PollsApi = mock()
         private var remindersApi: RemindersApi = mock()
         private var pushPreferencesApi: PushPreferencesApi = mock()
+        private var userGroupApi: UserGroupApi = mock()
 
         private var fileUploader: FileUploader = mock()
         private var fileTransformer: FileTransformer = NoOpFileTransformer
@@ -2870,6 +2872,7 @@ internal class MoshiChatApiTest {
                 pollsApi = pollsApi,
                 remindersApi = remindersApi,
                 pushPreferencesApi = pushPreferencesApi,
+                userGroupApi = userGroupApi,
                 userScope = UserScope(ClientScope()),
                 coroutineScope = testCoroutineExtension.scope,
             )

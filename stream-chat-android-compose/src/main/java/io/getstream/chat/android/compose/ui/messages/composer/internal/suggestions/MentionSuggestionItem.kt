@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -179,7 +180,7 @@ internal fun DefaultMentionSuggestionItemLeadingContent(
             modifier = modifier,
             iconRes = UiCommonR.drawable.stream_design_ic_megaphone,
         )
-        is Mention.Role -> MentionIconAvatar(
+        is Mention.Role, is Mention.Group -> MentionIconAvatar(
             modifier = modifier,
             iconRes = UiCommonR.drawable.stream_design_ic_users,
         )
@@ -214,9 +215,9 @@ internal fun DefaultMentionSuggestionItemCenterContent(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        mentionSubtitleResId(mention)?.let { subtitleResId ->
+        mentionSubtitle(mention)?.let { subtitle ->
             Text(
-                text = stringResource(id = subtitleResId),
+                text = subtitle,
                 style = ChatTheme.typography.metadataDefault,
                 color = ChatTheme.colors.textTertiary,
                 maxLines = 1,
@@ -252,8 +253,17 @@ private fun MentionIconAvatar(
     }
 }
 
-private fun mentionSubtitleResId(mention: Mention): Int? = when (mention) {
-    Mention.Channel -> R.string.stream_compose_message_composer_mention_suggestion_channel_subtitle
-    Mention.Here -> R.string.stream_compose_message_composer_mention_suggestion_here_subtitle
+@Composable
+private fun mentionSubtitle(mention: Mention): String? = when (mention) {
+    Mention.Channel -> stringResource(
+        id = R.string.stream_compose_message_composer_mention_suggestion_channel_subtitle,
+    )
+
+    Mention.Here -> stringResource(
+        id = R.string.stream_compose_message_composer_mention_suggestion_here_subtitle,
+    )
+
+    is Mention.Group -> mention.group.description?.takeIf { it.isNotBlank() }
+
     else -> null
 }

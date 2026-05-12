@@ -50,6 +50,8 @@ import io.getstream.chat.android.client.api2.model.dto.DownstreamThreadInfoDto
 import io.getstream.chat.android.client.api2.model.dto.DownstreamThreadParticipantDto
 import io.getstream.chat.android.client.api2.model.dto.DownstreamUserBlockDto
 import io.getstream.chat.android.client.api2.model.dto.DownstreamUserDto
+import io.getstream.chat.android.client.api2.model.dto.DownstreamUserGroupDto
+import io.getstream.chat.android.client.api2.model.dto.DownstreamUserGroupMemberDto
 import io.getstream.chat.android.client.api2.model.dto.DownstreamVoteDto
 import io.getstream.chat.android.client.api2.model.dto.PrivacySettingsDto
 import io.getstream.chat.android.client.api2.model.dto.ReadReceiptsDto
@@ -121,6 +123,8 @@ import io.getstream.chat.android.models.UnreadCounts
 import io.getstream.chat.android.models.UnreadThread
 import io.getstream.chat.android.models.User
 import io.getstream.chat.android.models.UserBlock
+import io.getstream.chat.android.models.UserGroup
+import io.getstream.chat.android.models.UserGroupMember
 import io.getstream.chat.android.models.UserId
 import io.getstream.chat.android.models.UserTransformer
 import io.getstream.chat.android.models.Vote
@@ -907,5 +911,23 @@ internal class DomainMapping(
     internal fun DownstreamPushPreferenceDto.toDomain(): PushPreference = PushPreference(
         level = PushPreferenceLevel.fromValue(chat_level),
         disabledUntil = disabled_until,
+    )
+
+    internal fun DownstreamUserGroupDto.toDomain(): UserGroup = UserGroup(
+        id = id,
+        name = name,
+        description = description,
+        team = team_id.orEmpty(),
+        members = members.map { it.toDomain() },
+        createdBy = created_by,
+        createdAt = created_at,
+        updatedAt = updated_at,
+    )
+
+    internal fun DownstreamUserGroupMemberDto.toDomain(): UserGroupMember = UserGroupMember(
+        groupId = group_id,
+        userId = user_id,
+        isAdmin = is_admin,
+        createdAt = created_at,
     )
 }

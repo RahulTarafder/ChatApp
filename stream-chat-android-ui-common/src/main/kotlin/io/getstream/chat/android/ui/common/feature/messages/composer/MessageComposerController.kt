@@ -35,6 +35,7 @@ import io.getstream.chat.android.models.LinkPreview
 import io.getstream.chat.android.models.Message
 import io.getstream.chat.android.models.User
 import io.getstream.chat.android.ui.common.feature.messages.composer.mention.Mention
+import io.getstream.chat.android.ui.common.feature.messages.composer.mention.MentionLookupHandler
 import io.getstream.chat.android.ui.common.feature.messages.composer.mention.UserLookupHandler
 import io.getstream.chat.android.ui.common.feature.messages.composer.typing.TypingSuggester
 import io.getstream.chat.android.ui.common.feature.messages.composer.typing.TypingSuggestionOptions
@@ -90,7 +91,6 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Date
 import java.util.concurrent.TimeUnit
@@ -290,23 +290,11 @@ public class MessageComposerController(
     /** UI state of the current composer input. */
     public val messageInput: StateFlow<MessageInput> = _messageInput.asStateFlow()
 
-    // TODO [G.] this is likely not how we should know about roles. we probably want something like UserLookupHandler
-    /**
-     * Represents the list of user roles in the channel.
-     */
-    private val roles: StateFlow<List<String>> =
-        channelState
-            .filterNotNull()
-            .flatMapLatest { it.members }
-            .map { members ->
-                buildSet {
-                    members.forEach { member ->
-                        member.user.role.takeIf(String::isNotEmpty)?.let(::add)
-                        member.channelRole?.takeIf(String::isNotEmpty)?.let(::add)
-                    }
-                }.toList()
-            }
-            .stateIn(scope, SharingStarted.Eagerly, emptyList())
+    private val mentionLookupHandler = MentionLookupHandler(
+        chatClient = chatClient,
+        channelState = channelState,
+        userLookupHandler = userLookupHandler,
+    )
 
     /**
      * Represents the list of available commands in the channel.
@@ -322,6 +310,11 @@ public class MessageComposerController(
      * Represents the coroutine [Job] resolving link previews for the current input.
      */
     private var linkPreviewJob: Job? = null
+
+    /**
+     * Represents the coroutine [Job] resolving mention suggestions for the current input.
+     */
+    private var mentionSuggestionJob: Job? = null
 
     /**
      * The URL whose link preview the user explicitly dismissed via [cancelLinkPreview].
@@ -429,7 +422,7 @@ public class MessageComposerController(
             handleCommandSuggestions()
             handleValidationErrors()
         }.debounce(TEXT_INPUT_DEBOUNCE_TIME).onEach {
-            scope.launch { handleMentionSuggestions() }
+            handleMentionSuggestions()
             linkPreviewJob?.cancel()
             linkPreviewJob = scope.launch { handleLinkPreview() }
         }.launchIn(scope)
@@ -922,6 +915,7 @@ public class MessageComposerController(
                 mentionedChannel = mentions.channel,
                 mentionedHere = mentions.here,
                 mentionedRoles = mentions.roles,
+                mentionedGroupIds = mentions.groupIds,
             )
         } else {
             Message(
@@ -935,6 +929,7 @@ public class MessageComposerController(
                 mentionedChannel = mentions.channel,
                 mentionedHere = mentions.here,
                 mentionedRoles = mentions.roles,
+                mentionedGroupIds = mentions.groupIds,
             )
         }
     }
@@ -946,6 +941,7 @@ public class MessageComposerController(
     private fun filterMentions(selectedMentions: Set<Mention>, message: String): FilteredMentions {
         val userIds = mutableListOf<String>()
         val roles = mutableSetOf<String>()
+        val groupIds = mutableSetOf<String>()
         var channel = false
         var here = false
         for (mention in selectedMentions) {
@@ -958,6 +954,9 @@ public class MessageComposerController(
                 is Mention.Role ->
                     if (message.contains("@${mention.role}", ignoreCase = true)) roles += mention.role
 
+                is Mention.Group ->
+                    if (message.contains("@${mention.group.name}", ignoreCase = true)) groupIds += mention.group.id
+
                 else -> Unit // ignore custom mentions
             }
         }
@@ -968,6 +967,7 @@ public class MessageComposerController(
             channel = channel,
             here = here,
             roles = roles.toList(),
+            groupIds = groupIds.toList(),
         )
     }
 
@@ -976,6 +976,7 @@ public class MessageComposerController(
         val channel: Boolean,
         val here: Boolean,
         val roles: List<String>,
+        val groupIds: List<String>,
     )
 
     /**
@@ -1276,47 +1277,21 @@ public class MessageComposerController(
             _state.update { it.copy(mentionSuggestions = emptyList(), suggestedMentions = emptyList()) }
             return
         }
-        val inputText = currentInput.text
-        scope.launch(DispatcherProvider.IO) {
-            val suggestion = mentionSuggester.typingSuggestion(inputText)
+        mentionSuggestionJob?.cancel()
+        mentionSuggestionJob = scope.launch {
+            val suggestion = mentionSuggester.typingSuggestion(currentInput.text)
             logger.v { "[handleMentionSuggestions] suggestion: $suggestion" }
 
-            val userSuggestions = suggestion?.let { userLookupHandler.handleUserLookup(it.text) }.orEmpty()
-            val allSuggestions = suggestion?.let { buildMentionSuggestions(it.text, userSuggestions) }.orEmpty()
-            withContext(DispatcherProvider.Main) {
-                _state.update {
-                    it.copy(
-                        mentionSuggestions = userSuggestions,
-                        suggestedMentions = allSuggestions,
-                    )
-                }
+            val mentions = suggestion?.let { mentionLookupHandler.handleMentionLookup(it.text) }.orEmpty()
+            val users = mentions.mapNotNull { (it as? Mention.User)?.user }
+            _state.update {
+                it.copy(
+                    mentionSuggestions = users,
+                    suggestedMentions = mentions,
+                )
             }
         }
     }
-
-    /**
-     * Builds the combined mention suggestion list for [query] in popup order: `@channel`, `@here`,
-     * users (already fetched as [userResults]), then role mentions derived from the channel's
-     * currently loaded members.
-     */
-    private fun buildMentionSuggestions(query: String, userResults: List<User>): List<Mention> = buildList {
-        if (Mention.Channel.display.matchesMentionQuery(query)) add(Mention.Channel)
-        if (Mention.Here.display.matchesMentionQuery(query)) add(Mention.Here)
-        userResults.forEach { add(Mention.User(it)) }
-
-        roles.value.forEach {
-            if (it.matchesMentionQuery(query)) {
-                add(Mention.Role(it))
-            }
-        }
-    }
-
-    /**
-     * Returns whether this token (e.g. `"channel"`, `"here"`, a role name) should be surfaced for
-     * the given [query]. An empty [query] matches everything; otherwise a prefix match is required.
-     */
-    private fun String.matchesMentionQuery(query: String): Boolean =
-        query.isEmpty() || startsWith(query, ignoreCase = true)
 
     /**
      * Shows the command suggestion list popup if necessary.

@@ -219,6 +219,7 @@ import io.getstream.chat.android.models.UploadAttachmentsNetworkType
 import io.getstream.chat.android.models.UploadedFile
 import io.getstream.chat.android.models.User
 import io.getstream.chat.android.models.UserBlock
+import io.getstream.chat.android.models.UserGroup
 import io.getstream.chat.android.models.Vote
 import io.getstream.chat.android.models.querysort.QuerySortByField
 import io.getstream.chat.android.models.querysort.QuerySorter
@@ -1727,6 +1728,23 @@ internal constructor(
             .doOnResult(userScope) { result ->
                 plugins.forEach { it.onChannelPushNotificationsSnoozed(cid, until, result) }
             }
+    }
+
+    /**
+     * Searches user groups by name prefix. Used to populate `@group_name` autocomplete in the
+     * message composer.
+     *
+     * @param query Search term (1–255 chars).
+     * @param limit Maximum number of groups to return (1–25). Server default applies when null.
+     * @param teamId Restrict the search to a specific team. Required when multi-tenancy is enabled.
+     */
+    @CheckResult
+    public fun searchUserGroups(
+        query: String,
+        limit: Int? = null,
+        teamId: String? = null,
+    ): Call<List<UserGroup>> {
+        return api.searchUserGroups(query = query, limit = limit, teamId = teamId)
     }
 
     /**

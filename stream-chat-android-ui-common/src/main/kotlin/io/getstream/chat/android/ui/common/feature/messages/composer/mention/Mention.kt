@@ -47,13 +47,18 @@ public data class MentionType(public val value: String) {
          * Predefined mention type for role mentions (e.g. `@admin`, `@moderator`).
          */
         public val role: MentionType = MentionType("role")
+
+        /**
+         * Predefined mention type for user-group mentions (e.g. `@backendsupport`).
+         */
+        public val group: MentionType = MentionType("group")
     }
 }
 
 /**
  * Represents a mention token inside the message composer.
  *
- * Built-in types are [User], [Channel], [Here], and [Role].
+ * Built-in types are [User], [Channel], [Here], [Role], and [Group].
  * You can extend this interface to define custom mentions if needed.
  */
 public interface Mention {
@@ -104,5 +109,15 @@ public interface Mention {
     public data class Role(public val role: String) : Mention {
         override val type: MentionType = MentionType.role
         override val display: String = role
+    }
+
+    /**
+     * A user-group mention.
+     *
+     * @param group The group being mentioned.
+     */
+    public data class Group(public val group: io.getstream.chat.android.models.UserGroup) : Mention {
+        override val type: MentionType = MentionType.group
+        override val display: String = group.name
     }
 }

@@ -37,6 +37,7 @@ import io.getstream.chat.android.models.MessageModerationDetails
 import io.getstream.chat.android.models.MessageType
 import io.getstream.chat.android.models.SyncStatus
 import io.getstream.chat.android.models.User
+import io.getstream.chat.android.models.UserGroup
 import io.getstream.chat.android.randomAttachment
 import io.getstream.chat.android.randomCommand
 import io.getstream.chat.android.randomMessage
@@ -74,6 +75,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
@@ -2720,6 +2722,7 @@ internal class MessageComposerControllerTest {
 
         fun get(): MessageComposerController {
             whenever(chatClient.inheritScope(any())) doReturn inheritedScope
+            whenever(chatClient.searchUserGroups(any(), anyOrNull(), anyOrNull())) doReturn emptyList<UserGroup>().asCall()
 
             return MessageComposerController(
                 channelCid = cid,

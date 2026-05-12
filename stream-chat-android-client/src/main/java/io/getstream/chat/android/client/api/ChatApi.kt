@@ -64,6 +64,7 @@ import io.getstream.chat.android.models.UnreadCounts
 import io.getstream.chat.android.models.UploadedFile
 import io.getstream.chat.android.models.User
 import io.getstream.chat.android.models.UserBlock
+import io.getstream.chat.android.models.UserGroup
 import io.getstream.chat.android.models.Vote
 import io.getstream.chat.android.models.querysort.QuerySorter
 import io.getstream.result.call.Call
@@ -142,6 +143,13 @@ internal interface ChatApi {
 
     @CheckResult
     fun snoozeChannelPushNotifications(cid: String, until: Date): Call<PushPreference>
+
+    @CheckResult
+    fun searchUserGroups(
+        query: String,
+        limit: Int? = null,
+        teamId: String? = null,
+    ): Call<List<UserGroup>>
 
     @CheckResult
     fun searchMessages(
