@@ -32,6 +32,7 @@ import io.getstream.chat.android.models.ChannelCapabilities
 import io.getstream.chat.android.models.Command
 import io.getstream.chat.android.models.CreatePollParams
 import io.getstream.chat.android.models.User
+import io.getstream.chat.android.ui.common.feature.messages.composer.mention.Mention
 import io.getstream.chat.android.ui.common.state.messages.MessageMode
 import io.getstream.chat.android.ui.common.state.messages.composer.MessageComposerState
 import io.getstream.chat.android.ui.databinding.StreamUiMessageComposerBinding
@@ -116,9 +117,23 @@ public class MessageComposerView : ConstraintLayout {
     public var attachmentRemovalListener: (Attachment) -> Unit = {}
 
     /**
-     * Selection listener invoked when a mention suggestion item is selected.
+     * Selection listener invoked when a user mention suggestion item is selected.
+     *
+     * Kept for backward compatibility; only fires for [Mention.User] rows. New code should
+     * prefer [suggestedMentionSelectionListener], which fires for every mention type.
      */
+    @Deprecated(
+        message = "Use suggestedMentionSelectionListener; it covers user, channel, here, role and group mentions.",
+        replaceWith = ReplaceWith("suggestedMentionSelectionListener"),
+        level = DeprecationLevel.WARNING,
+    )
     public var mentionSelectionListener: (User) -> Unit = {}
+
+    /**
+     * Selection listener invoked when any mention suggestion item (user, channel, here, role,
+     * group) is selected.
+     */
+    public var suggestedMentionSelectionListener: (Mention) -> Unit = {}
 
     /**
      * Selection listener invoked when a command suggestion item is selected.
@@ -263,7 +278,9 @@ public class MessageComposerView : ConstraintLayout {
      */
     private val defaultMentionSuggestionsView: View by lazy {
         DefaultMessageComposerMentionSuggestionsContent(context).also {
+            @Suppress("DEPRECATION")
             it.mentionSelectionListener = { user -> mentionSelectionListener(user) }
+            it.suggestedMentionSelectionListener = { mention -> suggestedMentionSelectionListener(mention) }
         }.attachContext()
     }
 

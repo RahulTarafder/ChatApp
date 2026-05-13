@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.core.util.PatternsCompat
 import io.getstream.chat.android.models.Message
+import io.getstream.chat.android.ui.common.feature.messages.composer.mention.mentionRegex
 import java.util.regex.Pattern
 
 internal typealias AnnotationTag = String
@@ -284,7 +285,7 @@ private fun AnnotatedString.Builder.tagMention(
     annotationTag: AnnotationTag,
 ) {
     if (token.isEmpty()) return
-    val pattern = Regex("@${Regex.escape(token)}\\b", RegexOption.IGNORE_CASE)
+    val pattern = mentionRegex(token)
     pattern.findAll(text).forEach { match ->
         addStyle(
             style = SpanStyle(color = mentionsColor),
