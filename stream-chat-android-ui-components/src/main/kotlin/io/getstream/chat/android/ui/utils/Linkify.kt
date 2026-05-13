@@ -162,17 +162,30 @@ public object Linkify {
         return specs
     }
 
-    private fun List<SpanSpec>.pruneOverlaps(text: Spannable): List<SpanSpec> =
-        this - text.getSpans(0, text.length, URLSpan::class.java).map {
-            SpanSpec(
-                span = it,
-                start = text.getSpanStart(it),
-                end = text.getSpanEnd(it),
-            )
-        }.flatMap { link ->
-            this.filter { it.start <= link.start && it.end >= link.end } +
-                this.filter { link.start <= it.start && link.end >= it.end }
-        }.toSet()
+    /**
+     * Drops any spec fully contained by, or fully containing, a URL span: either one already
+     * on the buffer or one gathered in this pass.
+     *
+     * E.g. prevents `@user` in `https://example.com/@user` from getting its own span.
+     */
+    private fun List<SpanSpec>.pruneOverlaps(text: Spannable): List<SpanSpec> {
+        val existingUrlSpans = text.getSpans(0, text.length, URLSpan::class.java).map {
+            SpanSpec(span = it, start = text.getSpanStart(it), end = text.getSpanEnd(it))
+        }
+        val newUrlSpecs = filter { it.span is URLSpan }
+        val dropped = mutableSetOf<SpanSpec>()
+        existingUrlSpans.forEach { link ->
+            filterTo(dropped) { it.contains(link) || link.contains(it) }
+        }
+        newUrlSpecs.forEach { link ->
+            // only drop non-URL specs, otherwise a URL spec would drop itself (self-containment)
+            filterTo(dropped) { it.span !is URLSpan && (it.contains(link) || link.contains(it)) }
+        }
+        return this - dropped
+    }
+
+    private fun SpanSpec.contains(other: SpanSpec): Boolean =
+        start <= other.start && end >= other.end
 
     private data class SpanSpec(
         val span: ClickableSpan,
