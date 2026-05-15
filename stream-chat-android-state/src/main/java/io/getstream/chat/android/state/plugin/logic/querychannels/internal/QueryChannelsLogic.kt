@@ -20,14 +20,17 @@ import io.getstream.chat.android.client.ChatClient
 import io.getstream.chat.android.client.api.models.QueryChannelsRequest
 import io.getstream.chat.android.client.events.ChatEvent
 import io.getstream.chat.android.client.events.CidEvent
+import io.getstream.chat.android.client.internal.state.plugin.QueryChannelsIdentifier
 import io.getstream.chat.android.client.query.pagination.AnyChannelPaginationRequest
 import io.getstream.chat.android.client.query.request.ChannelFilterRequest.filterWithOffset
 import io.getstream.chat.android.models.Channel
 import io.getstream.chat.android.models.ChannelConfig
 import io.getstream.chat.android.models.FilterObject
+import io.getstream.chat.android.models.GroupedChannelsGroup
 import io.getstream.chat.android.models.User
-import io.getstream.chat.android.models.querysort.QuerySorter
 import io.getstream.chat.android.state.event.handler.chat.EventHandlingResult
+import io.getstream.chat.android.state.model.querychannels.pagination.internal.toOfflinePaginationRequest
+import io.getstream.chat.android.state.plugin.state.querychannels.GroupedQueryConfig
 import io.getstream.log.taggedLogger
 import io.getstream.result.Result
 import kotlinx.coroutines.flow.StateFlow
@@ -37,14 +40,65 @@ private const val CHANNEL_LIMIT = 30
 
 @Suppress("TooManyFunctions")
 internal class QueryChannelsLogic(
-    private val filter: FilterObject,
-    private val sort: QuerySorter<Channel>,
+    private val identifier: QueryChannelsIdentifier,
     private val client: ChatClient,
     private val queryChannelsStateLogic: QueryChannelsStateLogic,
     private val queryChannelsDatabaseLogic: QueryChannelsDatabaseLogic,
 ) {
 
     private val logger by taggedLogger("Chat:QueryChannelsLogic")
+
+    /**
+     * Sets the current request and optimistically loads any cached channels for the given
+     * [request] from the local database. The cached channels are added to the in-memory state.
+     * No remote API call is made.
+     */
+    internal suspend fun loadOfflineChannels(request: QueryChannelsRequest) {
+        setCurrentRequest(request)
+        val offlineChannels = fetchChannelsFromCache(request.toOfflinePaginationRequest(), queryChannelsDatabaseLogic)
+        // fetchChannelsFromCache suspends for DB I/O. During that suspension, fresh data may have
+        // landed via another path. Check after the DB read to avoid appending stale offline data on
+        // top of fresh channels.
+        val existing = queryChannelsStateLogic.getChannels()
+        if (!existing.isNullOrEmpty()) {
+            logger.d { "[loadOfflineChannels] skipped (channels already populated: ${existing.size})" }
+            return
+        }
+        if (offlineChannels != null) {
+            queryChannelsStateLogic.addChannelsState(offlineChannels)
+        }
+        // Ensure channels map is non-null (empty if no cache) and loading is reset, so
+        // channelsStateData transitions to OfflineNoResults instead of staying in Loading.
+        queryChannelsStateLogic.initializeChannelsIfNeeded()
+        queryChannelsStateLogic.setLoadingFirstPage(false)
+    }
+
+    /**
+     * Grouped-only offline cache read. Called from the Grouped init flow. Standard's
+     * [loadOfflineChannels] is untouched.
+     *
+     * Reads channels stored under the stable identifier-derived id and seeds in-memory state,
+     * guarding against the case where a concurrent [applyGroupedResult] call has already populated
+     * the state with fresh data.
+     */
+    internal suspend fun loadOfflineGroupedChannels() {
+        if (identifier !is QueryChannelsIdentifier.Grouped) {
+            logger.w { "[loadOfflineGroupedChannels] rejected (non-Grouped identifier: $identifier)" }
+            return
+        }
+        val pagination = AnyChannelPaginationRequest().apply {
+            channelOffset = 0
+            channelLimit = CHANNEL_LIMIT
+        }
+        val cachedChannels = fetchChannelsFromCache(pagination, queryChannelsDatabaseLogic)
+        val existing = queryChannelsStateLogic.getChannels()
+        if (existing.isNullOrEmpty() && !cachedChannels.isNullOrEmpty()) {
+            logger.d { "[loadOfflineGroupedChannels] showing ${cachedChannels.size} cached channels" }
+            queryChannelsStateLogic.addChannelsState(cachedChannels)
+        }
+        queryChannelsStateLogic.initializeChannelsIfNeeded()
+        queryChannelsStateLogic.setLoadingFirstPage(false)
+    }
 
     internal suspend fun queryOffline(pagination: AnyChannelPaginationRequest) {
         if (queryChannelsStateLogic.isLoading()) {
@@ -80,7 +134,20 @@ internal class QueryChannelsLogic(
         queryChannelsStateLogic.setCurrentRequest(request)
     }
 
-    internal fun filter(): FilterObject = filter
+    internal fun filter(): FilterObject = when (identifier) {
+        is QueryChannelsIdentifier.Standard -> identifier.filter
+        is QueryChannelsIdentifier.Grouped -> queryChannelsStateLogic.getState().filter
+    }
+
+    internal fun groupKey(): String? = (identifier as? QueryChannelsIdentifier.Grouped)?.group
+
+    internal fun groupedQueryConfig(): GroupedQueryConfig? = queryChannelsStateLogic.getGroupedQueryConfig()
+
+    internal fun setGroupedQueryConfig(config: GroupedQueryConfig) {
+        queryChannelsStateLogic.setGroupedQueryConfig(config)
+    }
+
+    internal fun currentRequest(): QueryChannelsRequest? = queryChannelsStateLogic.getState().currentRequest.value
 
     internal fun recoveryNeeded(): StateFlow<Boolean> {
         return queryChannelsStateLogic.getState().recoveryNeeded
@@ -114,6 +181,16 @@ internal class QueryChannelsLogic(
     }
 
     /**
+     * Registers [channel] in this query's tracking without updating the shared per-channel
+     * state. Use this during event handling where per-channel state is already authoritative.
+     * A subsequent [refreshChannelState] / [refreshChannelsState] call will reconcile the
+     * query map with the live per-channel state.
+     */
+    internal fun trackChannel(channel: Channel) {
+        queryChannelsStateLogic.trackChannel(channel)
+    }
+
+    /**
      * Calls watch channel and adds result to the query.
      *
      * @param cid cid of the channel.
@@ -133,6 +210,44 @@ internal class QueryChannelsLogic(
         }
     }
 
+    /**
+     * Applies a [GroupedChannelsGroup] response payload to this query's state.
+     * Replaces channels on the first page, appends on subsequent pages.
+     * Updates the next-page cursor and persists fresh data to the local database.
+     */
+    internal suspend fun applyGroupedResult(group: GroupedChannelsGroup, isFirstPage: Boolean) {
+        if (identifier !is QueryChannelsIdentifier.Grouped) {
+            logger.w { "[applyGroupedResult] rejected (non-Grouped identifier: $identifier)" }
+            return
+        }
+        val channels = group.channels
+        logger.d {
+            "[applyGroupedResult] channels.size: ${channels.size}, isFirstPage: $isFirstPage, " +
+                "next: ${group.next}"
+        }
+
+        if (isFirstPage) {
+            val existing = queryChannelsStateLogic.getChannels()
+            if (!existing.isNullOrEmpty()) {
+                queryChannelsStateLogic.removeChannels(existing.keys)
+            }
+            queryChannelsStateLogic.setCids(emptySet())
+        }
+
+        queryChannelsStateLogic.addChannelsState(channels)
+        queryChannelsStateLogic.setNextCursor(group.next)
+        queryChannelsStateLogic.setEndOfChannels(group.next == null)
+        queryChannelsStateLogic.setLoadingFirstPage(false)
+        queryChannelsStateLogic.setLoadingMore(false)
+        queryChannelsStateLogic.setRecoveryNeeded(false)
+
+        // Persist
+        queryChannelsDatabaseLogic.insertQueryChannels(queryChannelsStateLogic.getQuerySpecs())
+        val channelConfigs = channels.map { ChannelConfig(it.type, it.config) }
+        queryChannelsDatabaseLogic.insertChannelConfigs(channelConfigs)
+        queryChannelsDatabaseLogic.storeStateForChannels(channels.toSet())
+    }
+
     suspend fun onQueryChannelsResult(result: Result<List<Channel>>, request: QueryChannelsRequest) {
         logger.d { "[onQueryChannelsResult] result.isSuccess: ${result is Result.Success}, request: $request" }
         onOnlineQueryResult(result, request)
@@ -148,27 +263,36 @@ internal class QueryChannelsLogic(
     }
 
     /**
-     * Runs [QueryChannelsRequest] which is querying the first page.
+     * Runs [QueryChannelsRequest] which is querying the first page. No-op for grouped identifiers —
+     * the grouped path uses `queryGroupedChannels` instead.
      */
     internal suspend fun queryFirstPage(): Result<List<Channel>> {
         logger.d { "[queryFirstPage] no args" }
-        val currentRequest = queryChannelsStateLogic.getState().currentRequest.value
-        val messageLimit = currentRequest?.messageLimit
-        val memberLimit = currentRequest?.memberLimit
-        val request = QueryChannelsRequest(
-            filter = filter,
-            offset = INITIAL_CHANNEL_OFFSET,
-            limit = CHANNEL_LIMIT,
-            querySort = sort,
-            messageLimit = messageLimit,
-            memberLimit = memberLimit,
-        )
+        return when (identifier) {
+            is QueryChannelsIdentifier.Standard -> {
+                val currentRequest = queryChannelsStateLogic.getState().currentRequest.value
+                val messageLimit = currentRequest?.messageLimit
+                val memberLimit = currentRequest?.memberLimit
+                val request = QueryChannelsRequest(
+                    filter = identifier.filter,
+                    offset = INITIAL_CHANNEL_OFFSET,
+                    limit = CHANNEL_LIMIT,
+                    querySort = identifier.sort,
+                    messageLimit = messageLimit,
+                    memberLimit = memberLimit,
+                )
 
-        queryChannelsStateLogic.setCurrentRequest(request)
+                queryChannelsStateLogic.setCurrentRequest(request)
 
-        return client.queryChannelsInternal(request)
-            .await()
-            .also { onQueryChannelsResult(it, request) }
+                client.queryChannelsInternal(request)
+                    .await()
+                    .also { onQueryChannelsResult(it, request) }
+            }
+            is QueryChannelsIdentifier.Grouped -> {
+                logger.v { "[queryFirstPage] no-op for Grouped identifier" }
+                Result.Success(emptyList())
+            }
+        }
     }
 
     private suspend fun onOnlineQueryResult(result: Result<List<Channel>>, request: QueryChannelsRequest) {

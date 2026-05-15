@@ -20,6 +20,8 @@ import io.getstream.chat.android.client.api.models.QueryThreadsRequest
 import io.getstream.chat.android.client.channel.state.ChannelState
 import io.getstream.chat.android.client.events.ChannelDeletedEvent
 import io.getstream.chat.android.client.events.NotificationChannelDeletedEvent
+import io.getstream.chat.android.client.internal.state.plugin.QueryChannelsIdentifier
+import io.getstream.chat.android.core.internal.InternalStreamChatApi
 import io.getstream.chat.android.models.Channel
 import io.getstream.chat.android.models.FilterObject
 import io.getstream.chat.android.models.Location
@@ -31,6 +33,7 @@ import io.getstream.chat.android.state.plugin.config.MessageLimitConfig
 import io.getstream.chat.android.state.plugin.state.channel.internal.ChannelMutableState
 import io.getstream.chat.android.state.plugin.state.channel.thread.ThreadState
 import io.getstream.chat.android.state.plugin.state.channel.thread.internal.ThreadMutableState
+import io.getstream.chat.android.state.plugin.state.internal.WatchedChannelRecord
 import io.getstream.chat.android.state.plugin.state.querychannels.QueryChannelsState
 import io.getstream.chat.android.state.plugin.state.querychannels.internal.QueryChannelsMutableState
 import io.getstream.chat.android.state.plugin.state.querythreads.QueryThreadsState
@@ -40,6 +43,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.StateFlow
+import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -65,12 +69,14 @@ public class StateRegistry(
 
     private val logger by taggedLogger("Chat:StateRegistry")
 
-    private val queryChannels: ConcurrentHashMap<Pair<FilterObject, QuerySorter<Channel>>, QueryChannelsMutableState> =
+    private val queryChannels: ConcurrentHashMap<QueryChannelsIdentifier, QueryChannelsMutableState> =
         ConcurrentHashMap()
     private val channels: ConcurrentHashMap<Pair<String, String>, ChannelMutableState> = ConcurrentHashMap()
     private val queryThreads: ConcurrentHashMap<Pair<FilterObject?, QuerySorter<Thread>>, QueryThreadsMutableState> =
         ConcurrentHashMap()
     private val threads: ConcurrentHashMap<String, ThreadMutableState> = ConcurrentHashMap()
+
+    private val watchedChannelRecords = mutableListOf<WeakReference<WatchedChannelRecord>>()
 
     /**
      * Returns [QueryChannelsState] associated with particular [filter] and [sort].
@@ -80,9 +86,17 @@ public class StateRegistry(
      *
      * @return [QueryChannelsState] object.
      */
-    public fun queryChannels(filter: FilterObject, sort: QuerySorter<Channel>): QueryChannelsState {
-        return queryChannels.getOrPut(filter to sort) {
-            QueryChannelsMutableState(filter, sort, scope, latestUsers, activeLiveLocations)
+    public fun queryChannels(filter: FilterObject, sort: QuerySorter<Channel>): QueryChannelsState =
+        queryChannels(QueryChannelsIdentifier.Standard(filter, sort))
+
+    /**
+     * Returns [QueryChannelsState] associated with the given [identifier].
+     * Creates a fresh state if no entry exists for the identifier yet.
+     */
+    @InternalStreamChatApi
+    public fun queryChannels(identifier: QueryChannelsIdentifier): QueryChannelsState {
+        return queryChannels.getOrPut(identifier) {
+            QueryChannelsMutableState(identifier, scope, latestUsers, activeLiveLocations)
         }
     }
 
@@ -184,6 +198,32 @@ public class StateRegistry(
     internal fun getActiveChannelStates(): List<ChannelState> = channels.values.toList()
 
     /**
+     * Tracks a channel that was watched via [io.getstream.chat.android.state.extensions.watchChannelAsState].
+     * The record lives as long as the caller holds the returned [StateFlow].
+     * When the caller is GC'd, the record is GC'd and the weak reference goes null.
+     * Used during reconnect to re-watch only channels the user still has open.
+     *
+     * @param record The [WatchedChannelRecord] identifying the watched channel.
+     */
+    internal fun trackWatchedChannel(record: WatchedChannelRecord) {
+        synchronized(watchedChannelRecords) {
+            watchedChannelRecords.removeAll { it.get() == null }
+            watchedChannelRecords.add(WeakReference(record))
+        }
+    }
+
+    /**
+     * Retrieves that channel CIDs which were registered via [trackWatchedChannel] and are still strongly referenced.
+     * Use to retrieve watched channels whose [StateFlow] is referenced by a consumer.
+     */
+    internal fun getTrackedWatchedChannels(): Set<String> {
+        synchronized(watchedChannelRecords) {
+            watchedChannelRecords.removeAll { it.get() == null }
+            return watchedChannelRecords.mapNotNull { it.get()?.cid }.toSet()
+        }
+    }
+
+    /**
      * Clear state of all state objects.
      */
     public fun clear() {
@@ -196,6 +236,9 @@ public class StateRegistry(
         queryThreads.clear()
         threads.forEach { it.value.destroy() }
         threads.clear()
+        synchronized(watchedChannelRecords) {
+            watchedChannelRecords.clear()
+        }
     }
 
     internal fun handleBatchEvent(batchEvent: BatchEvent) {

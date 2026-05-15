@@ -18,12 +18,14 @@ package io.getstream.chat.android.state.plugin.logic.querychannels.internal
 
 import io.getstream.chat.android.client.ChatClient
 import io.getstream.chat.android.client.api.models.QueryChannelsRequest
+import io.getstream.chat.android.client.internal.state.plugin.QueryChannelsIdentifier
 import io.getstream.chat.android.client.query.QueryChannelsSpec
 import io.getstream.chat.android.client.query.pagination.AnyChannelPaginationRequest
 import io.getstream.chat.android.client.test.randomNewMessageEvent
 import io.getstream.chat.android.models.Channel
 import io.getstream.chat.android.models.FilterObject
 import io.getstream.chat.android.models.Filters
+import io.getstream.chat.android.models.GroupedChannelsGroup
 import io.getstream.chat.android.models.querysort.QuerySortByField
 import io.getstream.chat.android.randomChannel
 import io.getstream.chat.android.state.event.handler.chat.EventHandlingResult
@@ -74,8 +76,7 @@ internal class QueryChannelsLogicTest {
         whenever(queryChannelsStateLogic.getQuerySpecs()) doReturn queryChannelsSpec
 
         logic = QueryChannelsLogic(
-            filter = filter,
-            sort = sort,
+            identifier = QueryChannelsIdentifier.Standard(filter, sort),
             client = client,
             queryChannelsStateLogic = queryChannelsStateLogic,
             queryChannelsDatabaseLogic = queryChannelsDatabaseLogic,
@@ -354,6 +355,82 @@ internal class QueryChannelsLogicTest {
         verify(queryChannelsDatabaseLogic).selectChannels(listOf(dbChannel.cid))
         verify(queryChannelsStateLogic).handleChatEvent(event1, inMemoryChannel)
         verify(queryChannelsStateLogic).handleChatEvent(event2, dbChannel)
+    }
+
+    // endregion
+
+    // region loadOfflineChannels
+
+    @Test
+    fun `loadOfflineChannels populates state from cache`() = runTest {
+        // Given
+        val request = QueryChannelsRequest(filter = filter, limit = 30, querySort = sort)
+        val cachedChannels = listOf(randomChannel(), randomChannel())
+        whenever(queryChannelsStateLogic.getChannels()) doReturn null
+        whenever(queryChannelsDatabaseLogic.fetchChannelsFromCache(any(), any())) doReturn cachedChannels
+
+        // When
+        logic.loadOfflineChannels(request)
+
+        // Then
+        verify(queryChannelsStateLogic).setCurrentRequest(request)
+        verify(queryChannelsStateLogic).addChannelsState(cachedChannels)
+        verify(queryChannelsStateLogic).initializeChannelsIfNeeded()
+        verify(queryChannelsStateLogic).setLoadingFirstPage(false)
+        verify(queryChannelsStateLogic, never()).setChannelsOffset(any())
+    }
+
+    @Test
+    fun `loadOfflineChannels handles null cache gracefully`() = runTest {
+        // Given
+        val request = QueryChannelsRequest(filter = filter, limit = 30, querySort = sort)
+        whenever(queryChannelsStateLogic.getChannels()) doReturn null
+        whenever(queryChannelsDatabaseLogic.fetchChannelsFromCache(any(), any())) doReturn null
+
+        // When
+        logic.loadOfflineChannels(request)
+
+        // Then
+        verify(queryChannelsStateLogic).setCurrentRequest(request)
+        verify(queryChannelsStateLogic, never()).addChannelsState(any())
+        verify(queryChannelsStateLogic).initializeChannelsIfNeeded()
+        verify(queryChannelsStateLogic).setLoadingFirstPage(false)
+    }
+
+    @Test
+    fun `loadOfflineChannels skips when channels already populated`() = runTest {
+        // Given - race condition: channels were populated by a concurrent prefill
+        val request = QueryChannelsRequest(filter = filter, limit = 30, querySort = sort)
+        val existingChannels = mapOf("messaging:ch1" to randomChannel())
+        whenever(queryChannelsStateLogic.getChannels()) doReturn existingChannels
+        whenever(queryChannelsDatabaseLogic.fetchChannelsFromCache(any(), any())) doReturn listOf(randomChannel())
+
+        // When
+        logic.loadOfflineChannels(request)
+
+        // Then - only setCurrentRequest should be called, nothing else
+        verify(queryChannelsStateLogic).setCurrentRequest(request)
+        verify(queryChannelsStateLogic, never()).addChannelsState(any())
+        verify(queryChannelsStateLogic, never()).initializeChannelsIfNeeded()
+        verify(queryChannelsStateLogic, never()).setLoadingFirstPage(any())
+    }
+
+    // endregion
+
+    // region applyGroupedResult
+
+    @Test
+    fun `applyGroupedResult is a no-op on non-Grouped identifiers`() = runTest {
+        // Given — logic is constructed with a Standard identifier in setUp.
+        val channels = listOf(randomChannel(id = "new1"))
+        val group = GroupedChannelsGroup(groupKey = "key", channels = channels)
+
+        // When
+        logic.applyGroupedResult(group, isFirstPage = true)
+
+        // Then — no state mutations on a non-Grouped logic.
+        verify(queryChannelsStateLogic, never()).addChannelsState(any())
+        verify(queryChannelsStateLogic, never()).setNextCursor(any())
     }
 
     // endregion

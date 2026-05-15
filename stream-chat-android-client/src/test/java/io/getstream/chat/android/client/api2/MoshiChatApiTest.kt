@@ -64,6 +64,7 @@ import io.getstream.chat.android.client.api2.model.requests.PartialUpdateUsersRe
 import io.getstream.chat.android.client.api2.model.requests.PinnedMessagesRequest
 import io.getstream.chat.android.client.api2.model.requests.PollVoteRequest
 import io.getstream.chat.android.client.api2.model.requests.QueryBannedUsersRequest
+import io.getstream.chat.android.client.api2.model.requests.QueryGroupedChannelsRequest
 import io.getstream.chat.android.client.api2.model.requests.QueryPollVotesRequest
 import io.getstream.chat.android.client.api2.model.requests.QueryPollsRequest
 import io.getstream.chat.android.client.api2.model.requests.QueryReactionsRequest
@@ -100,6 +101,7 @@ import io.getstream.chat.android.client.api2.model.response.QueryBannedUsersResp
 import io.getstream.chat.android.client.api2.model.response.QueryBlockedUsersResponse
 import io.getstream.chat.android.client.api2.model.response.QueryChannelsResponse
 import io.getstream.chat.android.client.api2.model.response.QueryDraftMessagesResponse
+import io.getstream.chat.android.client.api2.model.response.QueryGroupedChannelsResponse
 import io.getstream.chat.android.client.api2.model.response.QueryMembersResponse
 import io.getstream.chat.android.client.api2.model.response.QueryPollVotesResponse
 import io.getstream.chat.android.client.api2.model.response.QueryPollsResponse
@@ -1890,6 +1892,35 @@ internal class MoshiChatApiTest {
         )
         result `should be instance of` expected
         verify(api, times(1)).queryChannels(connectionId, expectedPayload)
+    }
+
+    @ParameterizedTest
+    @MethodSource("io.getstream.chat.android.client.api2.MoshiChatApiTestArguments#queryGroupedChannelsInput")
+    fun testQueryGroupedChannels(
+        call: RetrofitCall<QueryGroupedChannelsResponse>,
+        expected: KClass<*>,
+    ) = runTest {
+        // given
+        val api = mock<ChannelApi>()
+        whenever(api.queryGroupedChannels(any(), any())).doReturn(call)
+        val sut = Fixture()
+            .withChannelApi(api)
+            .get()
+        // when
+        val userId = randomString()
+        val connectionId = randomString()
+        val limit = randomInt()
+        sut.setConnection(userId = userId, connectionId = connectionId)
+        val result = sut.queryGroupedChannels(limit = limit, groups = null, watch = false, presence = false).await()
+        // then
+        val expectedPayload = QueryGroupedChannelsRequest(
+            limit = limit,
+            groups = null,
+            watch = false,
+            presence = false,
+        )
+        result `should be instance of` expected
+        verify(api, times(1)).queryGroupedChannels(connectionId, expectedPayload)
     }
 
     @ParameterizedTest

@@ -51,7 +51,12 @@ internal class QueryChannelsDatabaseLogic(
         queryChannelsSpec: QueryChannelsSpec?,
     ): List<Channel>? {
         val cachedSpec = queryChannelsSpec?.let {
-            queryChannelsRepository.selectBy(it.filter, it.querySort)
+            val groupKey = it.groupKey
+            if (groupKey != null) {
+                queryChannelsRepository.selectBy(groupKey)
+            } else {
+                queryChannelsRepository.selectBy(it.filter, it.querySort)
+            }
         }
         return if (cachedSpec != null) {
             // Spec is present in DB, fetch channels according to it

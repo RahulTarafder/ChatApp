@@ -34,6 +34,11 @@ public interface QueryChannelsRepository {
     public suspend fun insertQueryChannels(queryChannelsSpec: QueryChannelsSpec)
 
     /**
+     * Selects the spec stored under [groupKey].
+     */
+    public suspend fun selectBy(groupKey: String): QueryChannelsSpec?
+
+    /**
      * Selects by a filter and query sort.
      *
      * @param filter [FilterObject]

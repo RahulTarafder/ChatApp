@@ -184,6 +184,8 @@ import io.getstream.chat.android.models.EventType
 import io.getstream.chat.android.models.FilterObject
 import io.getstream.chat.android.models.Filters
 import io.getstream.chat.android.models.Flag
+import io.getstream.chat.android.models.GroupedChannels
+import io.getstream.chat.android.models.GroupedChannelsGroupQuery
 import io.getstream.chat.android.models.GuestUser
 import io.getstream.chat.android.models.InitializationState
 import io.getstream.chat.android.models.Location
@@ -3143,6 +3145,42 @@ internal constructor(
         }.share(userScope) {
             QueryChannelsIdentifier(request)
         }
+    }
+
+    /**
+     * Queries channels grouped into server-defined groups.
+     *
+     * Supports per-group request options (`limit`, `next`/`prev` cursors) and returns per-group
+     * pagination cursors. Pagination (`next` or `prev` on any group) is only allowed when
+     * exactly one group is requested.
+     *
+     * @param limit Default max channels per group when a group does not specify its own limit.
+     * `null` uses the server default.
+     * @param groups Optional per-group configuration keyed by group name. `null` returns the
+     * server-defined default set.
+     * @param watch Whether to start watching the returned channels for real-time events.
+     * @param presence Whether to receive presence events for the members of the returned channels.
+     *
+     * @return A [Call] containing a [GroupedChannels] with per-group channels and cursors.
+     */
+    @CheckResult
+    public fun queryGroupedChannels(
+        limit: Int? = null,
+        groups: Map<String, GroupedChannelsGroupQuery>? = null,
+        watch: Boolean = false,
+        presence: Boolean = false,
+    ): Call<GroupedChannels> {
+        return api.queryGroupedChannels(limit = limit, groups = groups, watch = watch, presence = presence)
+            .doOnStart(userScope) {
+                plugins.forEach { plugin ->
+                    plugin.onQueryGroupedChannelsRequest(limit, groups, watch, presence)
+                }
+            }
+            .doOnResult(userScope) { result ->
+                plugins.forEach { plugin ->
+                    plugin.onQueryGroupedChannelsResult(result, limit, groups, watch, presence)
+                }
+            }
     }
 
     /**

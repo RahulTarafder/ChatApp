@@ -24,6 +24,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.getstream.chat.android.client.ChatClient
 import io.getstream.chat.android.client.api.models.QueryChannelsRequest
+import io.getstream.chat.android.client.internal.state.plugin.QueryChannelsIdentifier
 import io.getstream.chat.android.compose.state.QueryConfig
 import io.getstream.chat.android.compose.state.channels.list.ChannelsState
 import io.getstream.chat.android.compose.state.channels.list.ItemState
@@ -37,6 +38,7 @@ import io.getstream.chat.android.models.ConnectionState
 import io.getstream.chat.android.models.DraftMessage
 import io.getstream.chat.android.models.FilterObject
 import io.getstream.chat.android.models.Filters
+import io.getstream.chat.android.models.GroupedChannelsGroupQuery
 import io.getstream.chat.android.models.Message
 import io.getstream.chat.android.models.TypingEvent
 import io.getstream.chat.android.models.User
@@ -44,7 +46,9 @@ import io.getstream.chat.android.models.querysort.QuerySortByField
 import io.getstream.chat.android.models.querysort.QuerySorter
 import io.getstream.chat.android.state.event.handler.chat.ChatEventHandler
 import io.getstream.chat.android.state.event.handler.chat.factory.ChatEventHandlerFactory
+import io.getstream.chat.android.state.event.handler.chat.factory.groupAwareChatEventHandlerFactory
 import io.getstream.chat.android.state.extensions.globalStateFlow
+import io.getstream.chat.android.state.extensions.initGroupedQueryChannelsAsState
 import io.getstream.chat.android.state.extensions.queryChannelsAsState
 import io.getstream.chat.android.state.plugin.state.global.GlobalState
 import io.getstream.chat.android.state.plugin.state.querychannels.ChannelsStateData
@@ -77,10 +81,12 @@ import kotlin.coroutines.cancellation.CancellationException
  * A state store that represents all the information required to query, filter, show and react to
  * [Channel] items in a list.
  *
+ * Two query modes are supported:
+ * - **Standard**: classical offset-based channel list driven by a filter and sort.
+ * - **Grouped**: cursor-paginated list backed by `queryGroupedChannels`. Identified by a
+ *   `groupKey` returned from the server; channels appear under this group automatically.
+ *
  * @param chatClient Used to connect to the API.
- * @param initialSort The initial sort used for [Channel]s.
- * @param initialFilters The current data filter. Users can change this state using [setFilters] to
- * impact which data is shown on the UI.
  * @param channelLimit How many channels we fetch per page.
  * @param memberLimit How many members are fetched for each channel item when loading channels.
  * When `null`, the server-side default is used.
@@ -93,20 +99,90 @@ import kotlin.coroutines.cancellation.CancellationException
  * @param globalState A flow emitting the current [GlobalState].
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-@Suppress("TooManyFunctions")
-public class ChannelListViewModel(
+@Suppress("TooManyFunctions", "LongParameterList")
+public class ChannelListViewModel internal constructor(
     public val chatClient: ChatClient,
-    initialSort: QuerySorter<Channel> = QuerySortByField.descByName("last_updated"),
-    initialFilters: FilterObject? = null,
-    private val channelLimit: Int = DEFAULT_CHANNEL_LIMIT,
-    private val memberLimit: Int? = null,
-    private val messageLimit: Int? = null,
-    private val chatEventHandlerFactory: ChatEventHandlerFactory = ChatEventHandlerFactory(chatClient.clientState),
-    searchDebounceMs: Long = SEARCH_DEBOUNCE_MS,
-    private val isDraftMessageEnabled: Boolean = false,
-    private val messageSearchSort: QuerySorter<Message>? = null,
-    private val globalState: Flow<GlobalState> = chatClient.globalStateFlow,
+    private val mode: QueryMode,
+    private val channelLimit: Int,
+    private val memberLimit: Int?,
+    private val messageLimit: Int?,
+    private val chatEventHandlerFactory: ChatEventHandlerFactory,
+    searchDebounceMs: Long,
+    private val isDraftMessageEnabled: Boolean,
+    private val messageSearchSort: QuerySorter<Message>?,
+    private val globalState: Flow<GlobalState>,
 ) : ViewModel() {
+
+    /**
+     * Standard channel list constructor. Performs an initial `queryChannels` request driven by
+     * [initialFilters] / [initialSort].
+     */
+    public constructor(
+        chatClient: ChatClient,
+        initialSort: QuerySorter<Channel> = QuerySortByField.descByName("last_updated"),
+        initialFilters: FilterObject? = null,
+        channelLimit: Int = DEFAULT_CHANNEL_LIMIT,
+        memberLimit: Int? = null,
+        messageLimit: Int? = null,
+        chatEventHandlerFactory: ChatEventHandlerFactory = ChatEventHandlerFactory(chatClient.clientState),
+        searchDebounceMs: Long = SEARCH_DEBOUNCE_MS,
+        isDraftMessageEnabled: Boolean = false,
+        messageSearchSort: QuerySorter<Message>? = null,
+        globalState: Flow<GlobalState> = chatClient.globalStateFlow,
+    ) : this(
+        chatClient = chatClient,
+        mode = QueryMode.Standard(initialFilters, initialSort),
+        channelLimit = channelLimit,
+        memberLimit = memberLimit,
+        messageLimit = messageLimit,
+        chatEventHandlerFactory = chatEventHandlerFactory,
+        searchDebounceMs = searchDebounceMs,
+        isDraftMessageEnabled = isDraftMessageEnabled,
+        messageSearchSort = messageSearchSort,
+        globalState = globalState,
+    )
+
+    /**
+     * Grouped channel list constructor. Subscribes to the state identified by [groupKey] without
+     * issuing a remote call; the state is populated externally by `queryGroupedChannels` responses.
+     *
+     * Internally builds a group-aware [ChatEventHandlerFactory] keyed on [groupKey] so that
+     * `channel.updated` and channel-add events route channels into the correct group based on the
+     * event's `channel_custom` map. This is not customizable yet; the routing contract is still
+     * settling.
+     */
+    public constructor(
+        chatClient: ChatClient,
+        groupKey: String,
+        searchDebounceMs: Long = SEARCH_DEBOUNCE_MS,
+        isDraftMessageEnabled: Boolean = false,
+        messageSearchSort: QuerySorter<Message>? = null,
+        globalState: Flow<GlobalState> = chatClient.globalStateFlow,
+    ) : this(
+        chatClient = chatClient,
+        mode = QueryMode.Grouped(groupKey),
+        channelLimit = DEFAULT_CHANNEL_LIMIT,
+        memberLimit = null,
+        messageLimit = null,
+        chatEventHandlerFactory = groupAwareChatEventHandlerFactory(
+            groupKey = groupKey,
+            clientState = chatClient.clientState,
+        ),
+        searchDebounceMs = searchDebounceMs,
+        isDraftMessageEnabled = isDraftMessageEnabled,
+        messageSearchSort = messageSearchSort,
+        globalState = globalState,
+    )
+
+    /** Internal discriminator for the two query modes supported by this ViewModel. */
+    internal sealed interface QueryMode {
+        data class Standard(
+            val initialFilter: FilterObject?,
+            val initialSort: QuerySorter<Channel>,
+        ) : QueryMode
+
+        data class Grouped(val groupKey: String) : QueryMode
+    }
 
     private val logger by taggedLogger("Chat:ChannelListVM")
 
@@ -132,13 +208,18 @@ public class ChannelListViewModel(
 
     /**
      * State flow that keeps the value of the current [FilterObject] for channels.
+     * Only meaningful in [QueryMode.Standard]; held but unused in [QueryMode.Grouped].
      */
-    private val filterFlow: MutableStateFlow<FilterObject?> = MutableStateFlow(initialFilters)
+    private val filterFlow: MutableStateFlow<FilterObject?> =
+        MutableStateFlow((mode as? QueryMode.Standard)?.initialFilter)
 
     /**
      * State flow that keeps the value of the current [QuerySorter] for channels.
+     * Only meaningful in [QueryMode.Standard]; held but unused in [QueryMode.Grouped].
      */
-    private val querySortFlow: MutableStateFlow<QuerySorter<Channel>> = MutableStateFlow(initialSort)
+    private val querySortFlow: MutableStateFlow<QuerySorter<Channel>> = MutableStateFlow(
+        (mode as? QueryMode.Standard)?.initialSort ?: QuerySortByField.descByName("last_updated"),
+    )
 
     /**
      * The currently active query configuration, stored in a [MutableStateFlow]. It's created using
@@ -237,13 +318,28 @@ public class ChannelListViewModel(
      */
     private val searchMessageState: MutableStateFlow<SearchMessageState?> = MutableStateFlow(null)
 
-    private var lastNextQuery: QueryChannelsRequest? = null
+    /**
+     * Emits the effective query input to react to. Standard mode reacts to filter/sort changes
+     * (via [queryConfigFlow]) in addition to search and refresh; Grouped mode has fixed
+     * filter/sort, so it only reacts to search and refresh.
+     *
+     * Declared before the [init] block: `viewModelScope` uses `Dispatchers.Main.immediate`, which
+     * starts the launched body synchronously via the unconfined event loop while still inside the
+     * constructor — so any field referenced from `init()` must be initialised before the init
+     * block runs, or it is `null` at access time.
+     */
+    private val activeQuery: Flow<SearchQuery> = when (mode) {
+        is QueryMode.Standard ->
+            combine(_searchQuery, queryConfigFlow, refreshFlow) { query, _, _ -> query }
+        is QueryMode.Grouped ->
+            combine(_searchQuery, refreshFlow) { query, _ -> query }
+    }
 
     /**
      * Combines the latest search query and filter to fetch channels and emit them to the UI.
      */
     init {
-        if (initialFilters == null) {
+        if (mode is QueryMode.Standard && mode.initialFilter == null) {
             viewModelScope.launch {
                 val filter = buildDefaultFilter().first()
 
@@ -258,30 +354,69 @@ public class ChannelListViewModel(
 
     /**
      * Makes the initial query to request channels and starts observing state changes.
+     *
+     * Three dispatch branches for channel queries:
+     * - **Standard**: build a standard `QueryChannelsRequest` from filter/sort and issue
+     *   `queryChannelsAsState`.
+     * - **Grouped + no active channel search**: subscribe to the identifier-keyed state via
+     *   `initGroupedQueryChannelsAsState`. No remote call; `queryGroupedChannels` responses populate
+     *   the state via the listener.
+     * - **Grouped + active channel search**: fall back to a standalone `queryChannelsAsState`
+     *   using [optimizedChannelSearchFilter].
      */
     private suspend fun init() {
         logger.d { "[init] no args" }
-        combine(_searchQuery, queryConfigFlow, refreshFlow) { query, config, ts -> Triple(query, config, ts) }
-            .collectLatest { (query, config, ts) ->
-                logger.i { "[observeInit] ts: $ts, query: $query, config: $config" }
-                when (query) {
-                    is SearchQuery.Empty,
-                    is SearchQuery.Channels,
-                    -> {
-                        searchScope.coroutineContext.cancelChildren()
-                        observeQueryChannels(
-                            config.copy(
-                                filters = createQueryChannelsFilter(config.filters, query.query),
-                            ),
-                        )
-                    }
-                    is SearchQuery.Messages -> {
-                        chListScope.coroutineContext.cancelChildren()
-                        handleSearchQuery(query.query)
-                        observeSearchMessages(query.query)
+        activeQuery.collectLatest { query ->
+            logger.i { "[observeInit] query: $query" }
+            when (query) {
+                is SearchQuery.Empty,
+                is SearchQuery.Channels,
+                -> {
+                    searchScope.coroutineContext.cancelChildren()
+                    when (mode) {
+                        is QueryMode.Standard ->
+                            observeQueryChannels(query.query)
+                        is QueryMode.Grouped ->
+                            if (query.query.length >= MIN_CHANNEL_SEARCH_QUERY_LENGTH) {
+                                observeQueryChannels(query.query)
+                            } else {
+                                observeGroupedChannels(mode.groupKey)
+                            }
                     }
                 }
+                is SearchQuery.Messages -> {
+                    chListScope.coroutineContext.cancelChildren()
+                    handleSearchQuery(query.query)
+                    observeSearchMessages(query.query)
+                }
             }
+        }
+    }
+
+    /**
+     * Builds the [QueryChannelsRequest] that backs the channel list for the given [searchQuery].
+     * - Standard: wraps the current filter with [createQueryChannelsFilter] to apply the search.
+     *   Returns `null` if no filter has been resolved yet.
+     * - Grouped: always uses [optimizedChannelSearchFilter] — the caller (`init`) only invokes
+     *   `observeQueryChannels` in Grouped mode when a search query is active.
+     */
+    private fun buildQueryChannelsRequest(searchQuery: String): QueryChannelsRequest? = when (mode) {
+        is QueryMode.Standard -> {
+            val baseFilter = filterFlow.value ?: return null
+            QueryChannelsRequest(
+                filter = createQueryChannelsFilter(baseFilter, searchQuery),
+                querySort = querySortFlow.value,
+                limit = channelLimit,
+                messageLimit = messageLimit,
+                memberLimit = memberLimit,
+            )
+        }
+        is QueryMode.Grouped -> QueryChannelsRequest(
+            filter = optimizedChannelSearchFilter(searchQuery),
+            limit = channelLimit,
+            messageLimit = messageLimit,
+            memberLimit = memberLimit,
+        )
     }
 
     private suspend fun observeSearchMessages(query: String) = runCatching {
@@ -403,22 +538,44 @@ public class ChannelListViewModel(
         }
     }
 
-    @Suppress("LongMethod")
-    private fun observeQueryChannels(config: QueryConfig<Channel>) = runCatching {
-        queryChannelDebouncer.submitSuspendable {
-            val queryChannelsRequest = QueryChannelsRequest(
-                filter = config.filters,
-                querySort = config.querySort,
-                limit = channelLimit,
-                messageLimit = messageLimit,
-                memberLimit = memberLimit,
-            )
-            logger.d { "[observeQueryChannels] request: $queryChannelsRequest" }
-            queryChannelsState = chatClient.queryChannelsAsState(
-                request = queryChannelsRequest,
+    /**
+     * Creates a [QueryChannelsState] by issuing a remote queryChannels request built from the
+     * given [searchQuery] (via [buildQueryChannelsRequest]) and starts collecting from it.
+     */
+    private fun observeQueryChannels(searchQuery: String) =
+        observeQueryChannelsInternal(tag = "observeQueryChannels") {
+            val request = buildQueryChannelsRequest(searchQuery) ?: return@observeQueryChannelsInternal null
+            chatClient.queryChannelsAsState(
+                request = request,
                 chatEventHandlerFactory = chatEventHandlerFactory,
                 coroutineScope = chListScope,
             )
+        }
+
+    /**
+     * Subscribes to the identifier-keyed [QueryChannelsState] for the Grouped variant identified
+     * by [groupKey], without triggering a remote API call. State is populated externally by
+     * `queryGroupedChannels` responses routed through the listener.
+     */
+    private fun observeGroupedChannels(groupKey: String) =
+        observeQueryChannelsInternal(tag = "observeGroupedChannels") {
+            chatClient.initGroupedQueryChannelsAsState(
+                identifier = QueryChannelsIdentifier.Grouped(groupKey),
+                chatEventHandlerFactory = chatEventHandlerFactory,
+                coroutineScope = chListScope,
+            )
+        }
+
+    /**
+     * Shared implementation for observing a [QueryChannelsState] from a [createState] producer.
+     */
+    @Suppress("LongMethod")
+    private fun observeQueryChannelsInternal(
+        tag: String,
+        createState: () -> StateFlow<QueryChannelsState?>?,
+    ) = runCatching {
+        queryChannelDebouncer.submitSuspendable {
+            queryChannelsState = createState() ?: return@submitSuspendable
             queryChannelsState.filterNotNull().collectLatest { queryChannelsState ->
                 combine(
                     queryChannelsState.channelsStateData,
@@ -432,10 +589,10 @@ public class ChannelListViewModel(
                         -> channelsState.copy(
                             isLoading = true,
                             searchQuery = _searchQuery.value,
-                        ).also { logger.d { "[observeQueryChannels] state: Loading" } }
+                        ).also { logger.d { "[$tag] state: Loading" } }
 
                         ChannelsStateData.OfflineNoResults -> {
-                            logger.v { "[observeQueryChannels] state: OfflineNoResults(channels are empty)" }
+                            logger.v { "[$tag] state: OfflineNoResults(channels are empty)" }
                             channelsState.copy(
                                 isLoading = false,
                                 channelItems = emptyList(),
@@ -444,7 +601,7 @@ public class ChannelListViewModel(
                         }
 
                         is ChannelsStateData.Result -> {
-                            logger.v { "[observeQueryChannels] state: Result(channels.size: ${state.channels.size})" }
+                            logger.v { "[$tag] state: Result(channels.size: ${state.channels.size})" }
                             channelsState.copy(
                                 isLoading = false,
                                 channelItems = createChannelItems(
@@ -464,8 +621,8 @@ public class ChannelListViewModel(
         }
     }.onFailure {
         when (it is CancellationException) {
-            true -> logger.v { "[observeQueryChannels] cancelled" }
-            else -> logger.e { "[observeQueryChannels] failed: $it" }
+            true -> logger.v { "[$tag] cancelled" }
+            else -> logger.e { "[$tag] failed: $it" }
         }
     }
 
@@ -504,6 +661,12 @@ public class ChannelListViewModel(
             Filters.autocomplete("name", searchQuery),
         )
     }
+
+    private fun optimizedChannelSearchFilter(text: String): FilterObject =
+        Filters.and(
+            Filters.autocomplete("name", text),
+            Filters.`in`("members", user.value?.id.orEmpty()),
+        )
 
     /**
      * Refreshes either channels or search results.
@@ -548,10 +711,15 @@ public class ChannelListViewModel(
      * Use this if you need to support runtime filter changes, through custom filters UI.
      *
      * Warning: The filter that's applied will override the `initialFilters` set through the constructor.
+     * No-op in Grouped mode — the group's filter is fixed.
      *
      * @param newFilters The new filters to be used as a baseline for filtering channels.
      */
     public fun setFilters(newFilters: FilterObject) {
+        if (mode is QueryMode.Grouped) {
+            logger.w { "[setFilters] no-op in Grouped mode (groupKey: ${mode.groupKey})" }
+            return
+        }
         this.filterFlow.tryEmit(value = newFilters)
     }
 
@@ -559,8 +727,13 @@ public class ChannelListViewModel(
      * Allows for the change of the query sort used for channel queries.
      *
      * Use this if you need to support runtime sort changes, through custom sort UI.
+     * No-op in Grouped mode — the group's sort is fixed.
      */
     public fun setQuerySort(querySort: QuerySorter<Channel>) {
+        if (mode is QueryMode.Grouped) {
+            logger.w { "[setQuerySort] no-op in Grouped mode (groupKey: ${mode.groupKey})" }
+            return
+        }
         this.querySortFlow.tryEmit(value = querySort)
     }
 
@@ -585,11 +758,15 @@ public class ChannelListViewModel(
 
     private suspend fun loadMoreQueryChannels() {
         logger.d { "[loadMoreQueryChannels] no args" }
-        val currentFilter = filterFlow.value
-        if (currentFilter == null) {
-            logger.v { "[loadMoreQueryChannels] rejected (no current filter)" }
+
+        // Grouped + no active channel search uses cursor pagination via queryGroupedChannels.
+        if (mode is QueryMode.Grouped &&
+            _searchQuery.value.query.length < MIN_CHANNEL_SEARCH_QUERY_LENGTH
+        ) {
+            loadMoreGroupedChannels(mode.groupKey)
             return
         }
+
         val currentQuery = queryChannelsState.value?.nextPageRequest?.value
         if (currentQuery == null) {
             logger.v { "[loadMoreQueryChannels] rejected (no current query)" }
@@ -603,15 +780,21 @@ public class ChannelListViewModel(
             logger.v { "[loadMoreQueryChannels] rejected (already loading more)" }
             return
         }
-        val nextQuery = currentQuery.copy(
-            filter = createQueryChannelsFilter(currentFilter, _searchQuery.value.query),
-            querySort = querySortFlow.value,
-        )
-        if (lastNextQuery == nextQuery) {
-            logger.v { "[loadMoreQueryChannels] rejected (same query)" }
-            return
+        val nextQuery = when (mode) {
+            is QueryMode.Standard -> {
+                val currentFilter = filterFlow.value ?: run {
+                    logger.v { "[loadMoreQueryChannels] rejected (no current filter)" }
+                    return
+                }
+                currentQuery.copy(
+                    filter = createQueryChannelsFilter(currentFilter, _searchQuery.value.query),
+                    querySort = querySortFlow.value,
+                )
+            }
+            // Grouped + active channel search re-issues the existing search request with the
+            // bumped offset; filter/sort on the request are already correct.
+            is QueryMode.Grouped -> currentQuery
         }
-        lastNextQuery = nextQuery
         logger.v { "[loadMoreQueryChannels] offset: ${nextQuery.offset}, limit: ${nextQuery.limit}" }
         channelsState = channelsState.copy(isLoadingMore = true)
         val result = chatClient.queryChannels(nextQuery).await()
@@ -619,6 +802,47 @@ public class ChannelListViewModel(
             logger.v { "[loadMoreQueryChannels] completed; channels.size: ${result.getOrNull()?.size}" }
         } else {
             logger.e { "[loadMoreQueryChannels] failed: ${result.errorOrNull()}" }
+        }
+        channelsState = channelsState.copy(isLoadingMore = false)
+    }
+
+    private suspend fun loadMoreGroupedChannels(groupKey: String) {
+        logger.d { "[loadMoreGroupedChannels] groupKey: $groupKey" }
+        val state = queryChannelsState.value
+        if (state == null) {
+            logger.v { "[loadMoreGroupedChannels] rejected (no current state)" }
+            return
+        }
+        val cursor = state.nextCursor.value
+        if (cursor == null) {
+            logger.v { "[loadMoreGroupedChannels] rejected (no next cursor)" }
+            return
+        }
+        if (channelsState.endOfChannels) {
+            logger.v { "[loadMoreGroupedChannels] rejected (end of channels)" }
+            return
+        }
+        if (channelsState.isLoadingMore) {
+            logger.v { "[loadMoreGroupedChannels] rejected (already loading more)" }
+            return
+        }
+        val config = state.groupedQueryConfig.value
+        channelsState = channelsState.copy(isLoadingMore = true)
+        val result = chatClient.queryGroupedChannels(
+            limit = config?.limit,
+            groups = mapOf(
+                groupKey to GroupedChannelsGroupQuery(
+                    limit = config?.pageSize,
+                    next = cursor,
+                ),
+            ),
+            watch = config?.watch ?: false,
+            presence = config?.presence ?: false,
+        ).await()
+        if (result.isSuccess) {
+            logger.v { "[loadMoreGroupedChannels] completed (listener applied)" }
+        } else {
+            logger.e { "[loadMoreGroupedChannels] failed: ${result.errorOrNull()}" }
         }
         channelsState = channelsState.copy(isLoadingMore = false)
     }
@@ -768,7 +992,7 @@ public class ChannelListViewModel(
         /**
          * Debounce time for search queries.
          */
-        private const val SEARCH_DEBOUNCE_MS = 300L
+        internal const val SEARCH_DEBOUNCE_MS = 300L
 
         /**
          * Minimum length of the search query to start searching for channels.

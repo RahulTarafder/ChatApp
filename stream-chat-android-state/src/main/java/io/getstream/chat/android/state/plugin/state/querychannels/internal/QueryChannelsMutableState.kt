@@ -20,18 +20,21 @@ import io.getstream.chat.android.client.api.models.QueryChannelsRequest
 import io.getstream.chat.android.client.events.ChatEvent
 import io.getstream.chat.android.client.extensions.internal.updateLiveLocations
 import io.getstream.chat.android.client.extensions.internal.updateUsers
+import io.getstream.chat.android.client.internal.state.plugin.QueryChannelsIdentifier
 import io.getstream.chat.android.client.query.QueryChannelsSpec
 import io.getstream.chat.android.models.Channel
 import io.getstream.chat.android.models.FilterObject
+import io.getstream.chat.android.models.Filters
 import io.getstream.chat.android.models.Location
 import io.getstream.chat.android.models.User
+import io.getstream.chat.android.models.querysort.QuerySortByField
 import io.getstream.chat.android.models.querysort.QuerySorter
 import io.getstream.chat.android.state.event.handler.chat.ChatEventHandler
 import io.getstream.chat.android.state.event.handler.chat.EventHandlingResult
 import io.getstream.chat.android.state.event.handler.chat.factory.ChatEventHandlerFactory
 import io.getstream.chat.android.state.plugin.state.querychannels.ChannelsStateData
+import io.getstream.chat.android.state.plugin.state.querychannels.GroupedQueryConfig
 import io.getstream.chat.android.state.plugin.state.querychannels.QueryChannelsState
-import io.getstream.log.taggedLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,14 +44,21 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
 internal class QueryChannelsMutableState(
-    override val filter: FilterObject,
-    override val sort: QuerySorter<Channel>,
+    internal val identifier: QueryChannelsIdentifier,
     scope: CoroutineScope,
     latestUsers: StateFlow<Map<String, User>>,
     activeLiveLocations: StateFlow<List<Location>>,
 ) : QueryChannelsState {
 
-    private val logger by taggedLogger("Chat:QueryChannelsState")
+    override val filter: FilterObject = when (identifier) {
+        is QueryChannelsIdentifier.Standard -> identifier.filter
+        is QueryChannelsIdentifier.Grouped -> Filters.neutral()
+    }
+
+    override val sort: QuerySorter<Channel> = when (identifier) {
+        is QueryChannelsIdentifier.Standard -> identifier.sort
+        is QueryChannelsIdentifier.Grouped -> QuerySortByField.descByName("last_updated")
+    }
 
     internal var rawChannels: Map<String, Channel>?
         get() = _channels?.value
@@ -56,8 +66,33 @@ internal class QueryChannelsMutableState(
             _channels?.value = value
         }
 
-    // This is needed for queries
-    internal val queryChannelsSpec: QueryChannelsSpec = QueryChannelsSpec(filter, sort)
+    // Mutable backing field — replaced (immutably) by setCids().
+    private var _querySpec: QueryChannelsSpec = QueryChannelsSpec(
+        filter = filter,
+        querySort = sort,
+        cids = emptySet(),
+        groupKey = (identifier as? QueryChannelsIdentifier.Grouped)?.group,
+    )
+
+    /**
+     * Snapshot of the spec backing this state. Returned reference is immutable; use [setCids] to
+     * update.
+     */
+    internal val queryChannelsSpec: QueryChannelsSpec
+        get() = _querySpec
+
+    /**
+     * Replaces the held spec with a copy whose [QueryChannelsSpec.cids] is [cids].
+     * [QueryChannelsSpec.filter], [QueryChannelsSpec.querySort], and [QueryChannelsSpec.groupKey] are preserved.
+     */
+    internal fun setCids(cids: Set<String>) {
+        _querySpec = QueryChannelsSpec(
+            filter = _querySpec.filter,
+            querySort = _querySpec.querySort,
+            cids = cids,
+            groupKey = _querySpec.groupKey,
+        )
+    }
 
     /**
      * Property that exposes a map of raw channels.
@@ -90,17 +125,25 @@ internal class QueryChannelsMutableState(
     private var _channelsOffset: MutableStateFlow<Int>? = MutableStateFlow(0)
     internal val channelsOffset: StateFlow<Int> = _channelsOffset!!
 
+    private var _nextCursor: MutableStateFlow<String?>? = MutableStateFlow(null)
+    private var _groupedQueryConfig: MutableStateFlow<GroupedQueryConfig?>? = MutableStateFlow(null)
+
     override var chatEventHandlerFactory: ChatEventHandlerFactory? = null
+        set(value) {
+            field = value
+            _eventHandler = value?.chatEventHandler(mapChannels)
+        }
 
     override val recoveryNeeded: StateFlow<Boolean> = _recoveryNeeded!!
 
     /**
      * Non-nullable property of [ChatEventHandler] to ensure we always have some handler to handle events. Returns
      * handler set by user or default one if there is no.
+     * Re-created when [chatEventHandlerFactory] changes.
      */
-    private val eventHandler: ChatEventHandler by lazy {
-        (chatEventHandlerFactory ?: ChatEventHandlerFactory()).chatEventHandler(mapChannels)
-    }
+    private var _eventHandler: ChatEventHandler? = null
+    private val eventHandler: ChatEventHandler
+        get() = _eventHandler ?: ChatEventHandlerFactory().chatEventHandler(mapChannels)
 
     fun handleChatEvent(event: ChatEvent, cachedChannel: Channel?): EventHandlingResult {
         return eventHandler.handleChatEvent(event, filter, cachedChannel)
@@ -110,6 +153,8 @@ internal class QueryChannelsMutableState(
     override val loading: StateFlow<Boolean> = _loading!!
     override val loadingMore: StateFlow<Boolean> = _loadingMore!!
     override val endOfChannels: StateFlow<Boolean> = _endOfChannels!!
+    override val nextCursor: StateFlow<String?> = _nextCursor!!
+    override val groupedQueryConfig: StateFlow<GroupedQueryConfig?> = _groupedQueryConfig!!
     override val channels: StateFlow<List<Channel>?> = sortedChannels
     override val channelsStateData: StateFlow<ChannelsStateData> =
         loading.combine(sortedChannels) { loading: Boolean, channels: List<Channel>? ->
@@ -151,7 +196,7 @@ internal class QueryChannelsMutableState(
     /**
      * Set the end of channels.
      *
-     * @parami isEnd Boolean
+     * @param isEnd Boolean
      */
     fun setEndOfChannels(isEnd: Boolean) {
         _endOfChannels?.value = isEnd
@@ -179,6 +224,23 @@ internal class QueryChannelsMutableState(
         rawChannels = channelsMap
     }
 
+    /**
+     * Set the next-page cursor. Used by the grouped-channels path; the standard path doesn't
+     * publish a cursor here.
+     */
+    fun setNextCursor(cursor: String?) {
+        _nextCursor?.value = cursor
+    }
+
+    /**
+     * Store the configuration that produced the current page of grouped results. Read back by
+     * [io.getstream.chat.android.compose.viewmodel.channels.ChannelListViewModel] for paginated
+     * calls and by [io.getstream.chat.android.state.sync.internal.SyncManager] for recovery.
+     */
+    fun setGroupedQueryConfig(config: GroupedQueryConfig) {
+        _groupedQueryConfig?.value = config
+    }
+
     fun destroy() {
         _channels = null
         _loading = null
@@ -187,6 +249,8 @@ internal class QueryChannelsMutableState(
         _currentRequest = null
         _recoveryNeeded = null
         _channelsOffset = null
+        _nextCursor = null
+        _groupedQueryConfig = null
     }
 }
 

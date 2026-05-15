@@ -19,6 +19,7 @@ package io.getstream.chat.android.client.test
 import io.getstream.chat.android.client.events.AnswerCastedEvent
 import io.getstream.chat.android.client.events.ChannelDeletedEvent
 import io.getstream.chat.android.client.events.ChannelHiddenEvent
+import io.getstream.chat.android.client.events.ChannelTruncatedEvent
 import io.getstream.chat.android.client.events.ChannelUpdatedByUserEvent
 import io.getstream.chat.android.client.events.ChannelUpdatedEvent
 import io.getstream.chat.android.client.events.ChannelUserBannedEvent
@@ -132,6 +133,7 @@ public fun randomChannelVisibleEvent(
     channelId: String = randomString(),
     user: User = randomUser(),
     channel: Channel = randomChannel(),
+    channelCustom: Map<String, Any>? = null,
 ): ChannelVisibleEvent = ChannelVisibleEvent(
     type = EventType.CHANNEL_VISIBLE,
     createdAt = createdAt,
@@ -141,6 +143,7 @@ public fun randomChannelVisibleEvent(
     channelId = channelId,
     user = user,
     channel = channel,
+    channelCustom = channelCustom,
 )
 
 public fun randomUserStartWatchingEvent(
@@ -199,6 +202,26 @@ public fun randomChannelDeletedEvent(
     channel = channel,
 )
 
+public fun randomChannelTruncatedEvent(
+    createdAt: Date = Date(),
+    cid: String = randomCID(),
+    channelType: String = randomString(),
+    channelId: String = randomString(),
+    channel: Channel = randomChannel(),
+    user: User? = randomUser(),
+    message: Message? = null,
+): ChannelTruncatedEvent = ChannelTruncatedEvent(
+    type = EventType.CHANNEL_TRUNCATED,
+    createdAt = createdAt,
+    rawCreatedAt = streamFormatter.format(createdAt),
+    cid = cid,
+    channelType = channelType,
+    channelId = channelId,
+    channel = channel,
+    user = user,
+    message = message,
+)
+
 public fun randomNotificationChannelDeletedEvent(
     createdAt: Date = Date(),
     cid: String = randomCID(),
@@ -207,6 +230,7 @@ public fun randomNotificationChannelDeletedEvent(
     channel: Channel = randomChannel(),
     totalUnreadCount: Int = randomInt(),
     unreadChannels: Int = randomInt(),
+    groupedUnreadChannels: Map<String, Int>? = null,
 ): NotificationChannelDeletedEvent {
     return NotificationChannelDeletedEvent(
         type = EventType.NOTIFICATION_CHANNEL_DELETED,
@@ -218,6 +242,7 @@ public fun randomNotificationChannelDeletedEvent(
         channel = channel,
         totalUnreadCount = totalUnreadCount,
         unreadChannels = unreadChannels,
+        groupedUnreadChannels = groupedUnreadChannels,
     )
 }
 
@@ -298,6 +323,7 @@ public fun randomNotificationMarkReadEvent(
     thread: ThreadInfo? = randomThreadInfo(),
     unreadThreads: Int? = randomInt(),
     unreadThreadMessages: Int? = randomInt(),
+    groupedUnreadChannels: Map<String, Int>? = null,
 ): NotificationMarkReadEvent = NotificationMarkReadEvent(
     type = EventType.NOTIFICATION_MARK_READ,
     createdAt = createdAt,
@@ -313,6 +339,7 @@ public fun randomNotificationMarkReadEvent(
     thread = thread,
     unreadThreads = unreadThreads,
     unreadThreadMessages = unreadThreadMessages,
+    groupedUnreadChannels = groupedUnreadChannels,
 )
 
 public fun randomNotificationMarkUnreadEvent(
@@ -330,6 +357,7 @@ public fun randomNotificationMarkUnreadEvent(
     threadId: String? = randomString(),
     unreadThreads: Int = randomInt(),
     unreadThreadMessages: Int = randomInt(),
+    groupedUnreadChannels: Map<String, Int>? = null,
 ): NotificationMarkUnreadEvent = NotificationMarkUnreadEvent(
     type = EventType.NOTIFICATION_MARK_UNREAD,
     createdAt = createdAt,
@@ -347,6 +375,7 @@ public fun randomNotificationMarkUnreadEvent(
     unreadMessages = unreadMessages,
     lastReadMessageAt = lastReadMessageAt,
     lastReadMessageId = lastReadMessageId,
+    groupedUnreadChannels = groupedUnreadChannels,
 )
 
 public fun randomTypingStopEvent(
@@ -418,6 +447,7 @@ public fun randomNotificationAddedToChannelEvent(
     member: Member = randomMember(),
     totalUnreadCount: Int = randomInt(),
     unreadChannels: Int = randomInt(),
+    channelCustom: Map<String, Any>? = null,
 ): NotificationAddedToChannelEvent {
     return NotificationAddedToChannelEvent(
         type = EventType.NOTIFICATION_ADDED_TO_CHANNEL,
@@ -430,6 +460,7 @@ public fun randomNotificationAddedToChannelEvent(
         member = member,
         totalUnreadCount = totalUnreadCount,
         unreadChannels = unreadChannels,
+        channelCustom = channelCustom,
     )
 }
 
@@ -442,6 +473,8 @@ public fun randomNotificationMessageNewEvent(
     message: Message = randomMessage(),
     totalUnreadCount: Int = randomInt(),
     unreadChannels: Int = randomInt(),
+    groupedUnreadChannels: Map<String, Int>? = null,
+    channelCustom: Map<String, Any>? = null,
 ): NotificationMessageNewEvent = NotificationMessageNewEvent(
     type = EventType.NOTIFICATION_MESSAGE_NEW,
     createdAt = createdAt,
@@ -453,6 +486,8 @@ public fun randomNotificationMessageNewEvent(
     message = message,
     totalUnreadCount = totalUnreadCount,
     unreadChannels = unreadChannels,
+    groupedUnreadChannels = groupedUnreadChannels,
+    channelCustom = channelCustom,
 )
 
 public fun randomMessageUpdateEvent(
@@ -480,6 +515,7 @@ public fun randomChannelUpdatedEvent(
     channelId: String = randomString(),
     message: Message = randomMessage(),
     channel: Channel = randomChannel(),
+    channelCustom: Map<String, Any>? = null,
 ): ChannelUpdatedEvent {
     return ChannelUpdatedEvent(
         type = EventType.CHANNEL_UPDATED,
@@ -490,6 +526,7 @@ public fun randomChannelUpdatedEvent(
         channelId = channelId,
         message = message,
         channel = channel,
+        channelCustom = channelCustom,
     )
 }
 
@@ -501,6 +538,7 @@ public fun randomChannelUpdatedByUserEvent(
     message: Message = randomMessage(),
     channel: Channel = randomChannel(),
     user: User = randomUser(),
+    channelCustom: Map<String, Any>? = null,
 ): ChannelUpdatedByUserEvent {
     return ChannelUpdatedByUserEvent(
         type = EventType.CHANNEL_UPDATED,
@@ -512,6 +550,7 @@ public fun randomChannelUpdatedByUserEvent(
         message = message,
         channel = channel,
         user = user,
+        channelCustom = channelCustom,
     )
 }
 
@@ -526,6 +565,8 @@ public fun randomNewMessageEvent(
     totalUnreadCount: Int = randomInt(),
     unreadChannels: Int = randomInt(),
     channelMessageCount: Int? = positiveRandomInt(),
+    groupedUnreadChannels: Map<String, Int>? = null,
+    channelCustom: Map<String, Any>? = null,
 ): NewMessageEvent {
     return NewMessageEvent(
         type = EventType.MESSAGE_NEW,
@@ -540,6 +581,8 @@ public fun randomNewMessageEvent(
         totalUnreadCount = totalUnreadCount,
         unreadChannels = unreadChannels,
         channelMessageCount = channelMessageCount,
+        groupedUnreadChannels = groupedUnreadChannels,
+        channelCustom = channelCustom,
     )
 }
 
@@ -551,6 +594,7 @@ public fun randomNotificationChannelTruncatedEvent(
     channel: Channel = randomChannel(),
     totalUnreadCount: Int = randomInt(),
     unreadChannels: Int = randomInt(),
+    groupedUnreadChannels: Map<String, Int>? = null,
 ): NotificationChannelTruncatedEvent = NotificationChannelTruncatedEvent(
     type = EventType.NOTIFICATION_CHANNEL_TRUNCATED,
     createdAt = createdAt,
@@ -561,6 +605,7 @@ public fun randomNotificationChannelTruncatedEvent(
     channel = channel,
     totalUnreadCount = totalUnreadCount,
     unreadChannels = unreadChannels,
+    groupedUnreadChannels = groupedUnreadChannels,
 )
 
 public fun randomMarkAllReadEvent(
@@ -661,7 +706,7 @@ public fun randomQueryChannelsSpec(
     filter: FilterObject = NeutralFilterObject,
     sort: QuerySorter<Channel> = QuerySortByField(),
     cids: Set<String> = emptySet(),
-): QueryChannelsSpec = QueryChannelsSpec(filter, sort).apply { this.cids = cids }
+): QueryChannelsSpec = QueryChannelsSpec(filter, sort, cids)
 
 public fun randomNotificationRemovedFromChannelEvent(
     cid: String = randomCID(),
