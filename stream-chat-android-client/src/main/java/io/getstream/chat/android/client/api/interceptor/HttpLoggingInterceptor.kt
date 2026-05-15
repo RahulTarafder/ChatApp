@@ -132,10 +132,15 @@ internal class HttpLoggingInterceptor : Interceptor {
                 return response
             }
 
+            val responseContentType = responseBody.contentType()
+            val responseCharset: Charset =
+                responseContentType?.charset(StandardCharsets.UTF_8) ?: StandardCharsets.UTF_8
+            logger.i { "" }
+            logger.i { buffer.clone().readString(responseCharset) }
             if (gzippedLength != null) {
-                logger.i { "<-- END HTTP (${buffer.size}-byte, $gzippedLength-gzipped-byte body omitted)" }
+                logger.i { "<-- END HTTP (${buffer.size}-byte, $gzippedLength-gzipped-byte body)" }
             } else {
-                logger.i { "<-- END HTTP (${buffer.size}-byte body omitted)" }
+                logger.i { "<-- END HTTP (${buffer.size}-byte body)" }
             }
         }
 
